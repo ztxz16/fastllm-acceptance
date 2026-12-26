@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
@@ -45,6 +45,12 @@ if (name === 'rust') {
       })
     }
     mkdirSync(join(dir, 'tests'))
+    // Exercise the private transfer boundary only in the disposable test checkout.
+    const studio = join(dir, 'src', 'studio')
+    copyFileSync(join(here, 'setup.rs'), join(studio, 'setup_test.rs'))
+    appendFileSync(join(studio, 'setup.rs'), '\n#[cfg(test)] #[path="setup_test.rs"] mod setup_test;\n')
+    copyFileSync(join(here, 'downloads.rs'), join(studio, 'downloads_test.rs'))
+    appendFileSync(join(studio, 'models.rs'), '\n#[cfg(test)] #[path="downloads_test.rs"] mod downloads_test;\n')
     for (const id of ['core', 'studio', 'release'])
       copyFileSync(join(here, id + '.rs'), join(dir, 'tests', id + '.rs'))
     const routes = join(dir, 'protocol', 'tests')

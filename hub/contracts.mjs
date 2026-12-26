@@ -55,6 +55,29 @@ test('local model, engine and chat controls share the v1 envelope', () => {
   const valid = (method, params) => request({ version: 1, request_id: 'studio', method, params })
   const id = 'fastq4'
   assert.ok(valid('studio.state', {}))
+  for (const m of ['model.advice', 'model.recheck']) {
+    assert.ok(valid(m, {}))
+    assert.ok(!valid(m, { path: '/tmp' }))
+  }
+  const setup = { id, ticket: 'verified-plan', storage: 'default' }
+  assert.ok(valid('setup.begin', setup))
+  const options = {
+    engine: 'fastq4',
+    speculative: 'off',
+    draft_tokens: 0,
+    context: 4096,
+    chunk: 256,
+    concurrency: 1,
+    prefix_cache: 'on',
+  }
+  const shared = { mode: 'gpu', draft: 0, peak: 12288, host: 100, options }
+  assert.ok(valid('setup.begin', { ...setup, shared }))
+  for (const extra of [{ devices: [1] }, { args: 'custom' }, { context: 1 }, { path: '/tmp' }])
+    assert.ok(!valid('setup.begin', { ...setup, shared: { ...shared, options: { ...options, ...extra } } }))
+  assert.ok(!valid('setup.begin', { id }))
+  assert.ok(!valid('setup.begin', { ...setup, package: 'other' }))
+  assert.ok(!valid('setup.begin', { ...setup, storage: '../tmp' }))
+  assert.ok(valid('setup.cancel', { id: 'setup-token' }))
   assert.ok(valid('metrics.recent', {}))
   for (const m of ['api.state', 'api.rotate', 'api.key']) assert.ok(valid(m, {}))
   assert.ok(valid('api.configure', { enabled: true }))
@@ -66,12 +89,38 @@ test('local model, engine and chat controls share the v1 envelope', () => {
     'model.preflight',
     'model.download',
     'model.pause',
+    'model.resume',
+    'model.cancel',
+    'model.prioritize',
     'engine.stop',
     'chat.read',
     'chat.cancel',
   ]) {
     assert.ok(valid(method, { id }))
     assert.ok(!valid(method, { id, path: 'other' }))
+  }
+  for (const method of [
+    'storage.scan',
+    'storage.results',
+    'storage.default',
+    'storage.import',
+    'storage.detach',
+    'storage.remove',
+  ]) {
+    assert.ok(valid(method, { id }))
+    assert.ok(!valid(method, { id, path: '/unlisted' }))
+  }
+  const bundle = { id, revision: 'a'.repeat(40), storage: 'default', draft_revision: 'b'.repeat(40) }
+  assert.ok(valid('model.install', bundle))
+  assert.ok(!valid('model.install', { ...bundle, storage: '../tmp' }))
+  assert.ok(!valid('model.install', { ...bundle, draft_revision: 'master' }))
+  assert.ok(!valid('model.repair', bundle))
+  for (const method of ['model.install', 'model.repair']) {
+    const revision = 'a'.repeat(40)
+    assert.ok(valid(method, { id, revision }))
+    assert.ok(!valid(method, { id }))
+    assert.ok(!valid(method, { id, revision: 'main' }))
+    assert.ok(!valid(method, { id, revision, url: 'https://example.org' }))
   }
   assert.ok(valid('engine.start', { id, context: 4096 }))
   assert.ok(valid('preset.list', {}))

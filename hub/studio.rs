@@ -108,6 +108,9 @@ fn invalid_operations_leave_the_runtime_idle() {
         ("model.preflight", json!({"id":"fastq4","path":"other"})),
         ("model.download", json!({"id":"unknown"})),
         ("model.download", json!({"id":"fastq4","url":"invalid"})),
+        ("model.install", json!({"id":"fastq4","revision":"main"})),
+        ("model.repair", json!({"id":"fastq4","revision":"wrong"})),
+        ("model.resume", json!({"id":"unknown"})),
         ("model.pause", json!({"id":"fastq4"})),
         ("engine.start", json!({"id":"fastq4","context":1})),
         (
