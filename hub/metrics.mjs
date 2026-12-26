@@ -1,7 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fromHub } from './checkout.mjs'
-const { modelLabel, summarize } = await import(fromHub('ui/metrics.ts'))
+const { matchesModel, modelLabel, summarize } = await import(fromHub('ui/metrics.ts'))
+test('local Hy4.1 models retain searchable aliases without catalog descriptions', () => {
+  const local = { engine: 'fasthy4flash', name: 'local-01', quant: 'GGUF', file: '/models/local-01' }
+  for (const query of ['混元', ' 腾讯混元 ', 'Hunyuan', 'hy4.1 flash', 'gguf', 'local-01'])
+    assert.ok(matchesModel(local, query))
+  assert.ok(!matchesModel({ ...local, engine: 'fastq4' }, '混元'))
+})
 test('model labels distinguish mounted engines with the same file format', () => {
   for (const id of ['fastnano', 'fastdsv41', 'fastmuse', 'fasthy4flash']) {
     assert.equal(modelLabel({ id, local: true, quant: 'Safetensors' }), id)
