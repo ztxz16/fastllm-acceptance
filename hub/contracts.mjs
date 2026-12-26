@@ -83,6 +83,9 @@ test('local model, engine and chat controls share the v1 envelope', () => {
   assert.ok(valid('api.configure', { enabled: true }))
   assert.ok(!valid('api.configure', { enabled: true, url: 'other' }))
   assert.ok(valid('bench.run', { id: 'fastq4' }))
+  assert.ok(valid('bench.run', { id: 'fastq4', instance: 'caa88d6e-77a9-4f36-a2af-0094c51b84b7' }))
+  assert.ok(!valid('bench.run', { id: 'fastq4', instance: {} }))
+  assert.ok(!valid('chat.cancel', { id: 'other', instance: 'wrong' }))
   assert.ok(!valid('bench.run', { id: 'fastq4', prompt: 'other' }))
   assert.ok(!valid('engine.start', { id, context: 4096, cpu: true }))
   for (const method of [

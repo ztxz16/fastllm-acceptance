@@ -9,6 +9,18 @@ fn rpc(studio: &mut Studio, method: &str, params: Value) -> Value {
     })
 }
 #[test]
+fn stale_replay_cannot_start_a_generation() {
+    let mut studio = Studio::new().unwrap();
+    let reply = rpc(
+        &mut studio,
+        "bench.run",
+        json!({"id":"fastq4", "instance":"previous"}),
+    );
+    assert!(reply["error"].as_str().unwrap().contains("模型实例已变化"));
+    let state = rpc(&mut studio, "studio.state", json!({}));
+    assert_eq!(state["result"]["engine"]["status"], "idle");
+}
+#[test]
 fn model_inventory_pins_files_and_download_sources() {
     let mut studio = Studio::new().unwrap();
     let catalog: Vec<Value> =
