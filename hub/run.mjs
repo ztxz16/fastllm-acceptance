@@ -11,6 +11,7 @@ const groups = {
   gateway: ['gateway'],
   updates: ['updates'],
   server: ['server'],
+  media: ['media'],
 }
 const [name = 'ui', ...args] = process.argv.slice(2)
 function run(program, args, opts = {}) {
@@ -93,4 +94,4 @@ if (name === 'rust') {
       ...(process.env.FASTLLM_RUNTIME_DIR ? { FASTLLM_RUNTIME_DIR: runtime } : {}),
     },
   })
-} else throw Error('Usage: node hub/run.mjs [ui|gateway|updates|server|rust [cargo flags]]')
+} else throw Error('Usage: node hub/run.mjs [ui|gateway|updates|server|media|rust [cargo flags]]')

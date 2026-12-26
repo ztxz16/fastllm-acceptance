@@ -27,7 +27,13 @@ test(
       cwd: tmpdir(),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'inherit'],
-      env: { ...process.env, FASTLLM_HUB_HOME: home, DISPLAY: '', WAYLAND_DISPLAY: '' },
+      env: {
+        ...process.env,
+        FASTLLM_HUB_HOME: home,
+        FASTPLUGIN_CONFIG: undefined,
+        DISPLAY: '',
+        WAYLAND_DISPLAY: '',
+      },
     })
     const lines = createInterface({ input: child.stdout })
     const exited = once(child, 'exit')
@@ -125,6 +131,14 @@ test(
       ['fastagent', 'codex', 'dsh', 'opencode'],
     )
     assert.equal(agents.current, null)
+    assert.equal(agents.fastplugin.status, 'disabled')
+    assert.deepEqual(cli('agent', 'plugins'), agents.fastplugin)
+    assert.deepEqual(agents.fastplugin.catalog.map((m) => m.engine).sort(), [
+      'fasth3',
+      'fasth3image',
+      'fastnomas',
+      'fastqwenimage',
+    ])
     assert.deepEqual(agents.history, [])
     const studio = await b('studio.state')
     assert.equal(studio.engine.status, 'idle')

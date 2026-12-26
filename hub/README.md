@@ -15,6 +15,7 @@ node hub/run.mjs ui
 | `node hub/run.mjs ui` | `npm test` | Hub 开发依赖，检查请求、轮询、协议、仪表盘、配置分享、Agent、打包和 C++ 生产端 |
 | `node hub/run.mjs rust` | `npm run test:rust` | Rust stable 与本机编译器，运行内置单测及 core、studio、release 和协议路由集成测试 |
 | `node hub/run.mjs server` | `npm run test:server` | Hub 的 `npm run build:server` 产物和对应的 dist |
+| `node hub/run.mjs media` | `npm run test:media` | 读取 Hub 和四个引擎的实际清单，使用 FastPlugin 及回环模拟服务核对发现、路由和授权。需要 Node.js 22.16+ 和相邻的 fastplugin、fastagent、fastqwenimage、fasth3image、fasth3、fastnomas 仓库，或设置 `FASTLLM_MEDIA_ROOT` 指定这些目录的父目录。无需模型或 GPU |
 | `node hub/run.mjs gateway` | `npm run test:gateway` | 在 Hub 运行 `cargo build --locked -p fastllm-gateway` |
 | `node hub/run.mjs updates` | `npm run test:updates` | 在 Hub 运行 `cargo build --locked -p fastllm-hub`，保留 release-tools |
 
@@ -22,6 +23,18 @@ node hub/run.mjs ui
 - Rust 集成测试会将必需的源码和测试复制到临时 Cargo 工作区，结束后自动清理。编译缓存保留在 `.local/hub-target`。依赖已缓存时可追加 `--offline`。
 - 服务和网关可分别用 `FASTLLM_HUB_SERVER`、`FASTLLM_GATEWAY` 指定已编译程序的绝对路径。网关默认使用本地模拟上游。设置 `FASTAGENT_TEST_BIN` 会额外启动指定的 FastAgent。
 - 单独核对多架构打包使用 `node --test hub/engine-images.mjs`。核对模型清单使用 `node hub/check-models.mjs`，该命令通过 curl 访问 ModelScope 并下载索引，不下载权重。
+
+## FastAgent 安装包验收
+
+在 Linux x86_64 上以普通用户运行，准备 Node.js 24、带 libx264 和 AAC 编码器的 FFmpeg，以及启用 Web 的 Hub。脚本使用临时目录和本地模拟的模型及媒体服务，无需 GPU 或模型权重。
+
+```sh
+node hub/fastagent-package.mjs /path/to/fastllm-hub ../fastplugin/cli.mjs \
+  ../fastagent/release-out/v0.1.2/fastagent-0.1.2-linux-x86_64.tar.gz \
+  ../fastagent/release-out/v0.1.1/fastagent-0.1.1-linux-x86_64.tar.gz
+```
+
+通过 Hub 安装原包并启动 Studio，检查 FastPlugin 工具授权、只读隔离、PNG 和 MP4 附件以及世界会话的生命周期。最后一个参数可省略，提供旧包时还检查升级和回退。
 
 ## 显式联调
 
