@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import Ajv from 'ajv'
 import { fromHub } from './checkout.mjs'
-const { assess, models, parseShare, shareCode, shareBase, planChanges } = await import(fromHub('ui/share.ts'))
+const { assess, models, parseShare, shareCode, shareBase, planChanges, withNodeEstimate } = await import(
+  fromHub('ui/share.ts')
+)
 
 const read = (file) => JSON.parse(readFileSync(fromHub(file), 'utf8'))
 const valid = new Ajv().compile(read('spec/request.v1.schema.json'))
@@ -31,6 +33,47 @@ function sample(id, plan = {}, options = {}) {
   }
   return shareCode(m, e)
 }
+test('only backfill short single-stream GPU estimates and recheck the actual node capacity', () => {
+  const s = parseShare(sample('fastq4', {}, { devices: [6] }))
+  const fit = { level: 'gpu', full_gpu_mib: 29500, host_mib: 3072 }
+  const old = { ...s, peak: 0, host: 0, options: { ...s.options, concurrency: 1 } }
+  const plan = withNodeEstimate(old, fit)
+  assert.equal(plan.peak, 29500)
+  assert.equal(plan.host, 3072)
+  assert.equal(plan.code, old.code)
+  assert.equal(old.peak, 0)
+  assert.match(assess(plan, { gpus: [{ available: 20000 }], host_mib: 8000 })[0], /每卡预算差/)
+  assert.equal(withNodeEstimate(old, { ...fit, level: 'hybrid' }), old)
+  for (const skip of [
+    s,
+    { ...old, cards: 2 },
+    { ...old, mode: 'hybrid' },
+    ...[{ concurrency: 2 }, { context: 16384 }, { speculative: 'mtp' }, { gpu_mib: 16000 }].map((v) => ({
+      ...old,
+      options: { ...old.options, ...v },
+    })),
+  ])
+    assert.equal(withNodeEstimate(skip, fit), skip)
+})
+test('bundled community configurations map to Hub models and portable setup requests', async () => {
+  const { readCatalog, aggregate } = await import(fromHub('vendor/fastllm-bench/core/catalog.js'))
+  const entries = aggregate(readCatalog(read('vendor/fastllm-bench/catalog.json'), false))
+  assert.ok(entries.length > 0)
+  for (const e of entries) {
+    const model = catalog.find((m) => m.id === e.s.id)
+    assert.equal(model.quant, e.quant)
+    assert.notEqual(e.origin, 'local')
+    const s = withNodeEstimate(e.s, { level: 'gpu', full_gpu_mib: 65536, host_mib: 4096 })
+    const { options, mode, draft, peak, host } = s
+    const shared = { options, mode, draft, peak, host }
+    if (s.revision) shared.revision = s.revision
+    const params = { id: s.id, ticket: 'preview', shared }
+    assert.ok(
+      valid({ version: 1, request_id: 'preview', method: 'setup.begin', params }),
+      s.id + ' ' + JSON.stringify(valid.errors?.slice(-3)),
+    )
+  }
+})
 test('portable launch codes use only catalog models and satisfy Launch v1', () => {
   for (const [id, plan, options] of [
     ['fastq4', { speculative: 'mtp', draft_tokens: 3, threshold: '0.2', precision: 'w4a4' }],

@@ -4,7 +4,7 @@
   "type": "module",
   "private": true,
   "source": "https://github.com/ztxz16/fastllm-bench",
-  "revision": "996c7e135ac936e0a42831a4f6e28d112518f335",
+  "revision": "d48f22d73c011af6dacebbeefb072e1b9dc47799",
   "sha256": {
     "core/metrics.js": "8c382e91ad55c92f5c61b55ac7241c1bc5a62db118811becb92678197f8dcfd0"
   }
