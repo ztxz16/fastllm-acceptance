@@ -1,0 +1,8 @@
+{
+  "name": "fastllm-acceptance-hub",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "ajv": "8.20.0"
+  }
+}

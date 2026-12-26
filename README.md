@@ -19,6 +19,7 @@ node run.mjs --config matrix.json --out runs/candidate
 - CI 同时检查退出码和 `report.json` 的 `schema`、`status` 及预期矩阵。0 表示本次矩阵全部通过，1 表示项目失败或未完成，2 表示参数或运行器错误。中断时可能保留 RUNNING 快照。
 - `images/` 下保留各引擎的原始检查报告。诊断可能含绝对路径，上传前检查可见范围。
 - 在其他机器上可以运行 `node render.mjs report.json new.html` 从 JSON 重建报告。该命令只负责呈现。
+- Hub 的独立回归测试和真实服务联调见 [Hub 验收](hub/README.md)。GPU 验收与 Hub 回归套件可以分别运行。
 
 ## 日常快检与发版
 
