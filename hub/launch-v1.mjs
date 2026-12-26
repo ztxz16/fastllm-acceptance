@@ -41,6 +41,24 @@ for (const m of initial.models.filter((m) => m.supported && m.status === 'instal
     assert.ok(plan.estimate_mib.peak <= p.gpu_mib)
     assert.ok(plan.estimate_mib.host <= p.host_mib)
   }
+  if (id === 'fasthy4flash') {
+    assert.equal(p.description.family, 'hy_v4_flash')
+    assert.deepEqual(p.description.speculative, ['dfly'])
+    assert.deepEqual(p.description.protocols, ['chat/completions', 'completions'])
+    await assert.rejects(preview(id, { speculative: 'dfly', concurrency: 2 }))
+    await assert.rejects(preview(id, { speculative: 'dfly', draft_tokens: 8 }))
+    await assert.rejects(preview(id, { vision: 'on', prefix_cache: 'on' }))
+    if (m.quant === 'INT4') {
+      const single = await preview(id, {
+        context: 4096,
+        concurrency: 1,
+        speculative: 'dfly',
+        draft_tokens: 4,
+      })
+      assert.equal(single.plans[0]?.speculative, 'dfly')
+      assert.equal(single.plans[0]?.draft_tokens, 4)
+    }
+  }
   if (id === 'fastmuse') {
     assert.deepEqual(p.description.protocols, ['chat/completions'])
     assert.equal(p.plans[0]?.kv, 'bf16')

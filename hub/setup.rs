@@ -26,6 +26,8 @@ fn capacity_is_not_the_download_size() {
     assert_eq!(layout("fastdsv41", &[16], 512)["level"], "review");
     assert_eq!(layout("fastmuse", &[16, 24], 256)["level"], "blocked");
     assert_eq!(layout("fastmuse", &[48], 16)["level"], "gpu");
+    assert_eq!(layout("fasthy4flash", &[48], 128)["level"], "hybrid");
+    assert_eq!(layout("fasthy4flash", &[48], 16)["level"], "review");
 }
 
 #[test]

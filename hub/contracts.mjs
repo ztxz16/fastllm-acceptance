@@ -135,6 +135,14 @@ test('local model, engine and chat controls share the v1 envelope', () => {
   assert.ok(!valid('preset.delete', preset))
   assert.ok(!valid('preset.save', { ...preset, name: '' }))
   assert.ok(valid('engine.plan', { id }))
+  assert.ok(valid('node.doctor', { id: 'fasthy4flash' }))
+  assert.ok(
+    valid('engine.plan', {
+      id: 'fasthy4flash',
+      options: { engine: 'fasthy4flash', speculative: 'dfly', draft_tokens: 4, kv: 'fp4', vision: 'off' },
+    }),
+  )
+  assert.ok(!valid('engine.plan', { id, options: { vision: 'yes' } }))
   assert.ok(
     valid('engine.plan', {
       id: 'fastmuse',

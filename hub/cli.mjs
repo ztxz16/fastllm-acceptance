@@ -17,6 +17,7 @@ const targets = [
   ['nano', 'fastnano', env.FASTLLM_HUB_FASTNANO, env.FASTLLM_HUB_FASTNANO_DIR],
   ['muse', 'fastmuse', env.FASTLLM_HUB_FASTMUSE, env.FASTLLM_HUB_FASTMUSE_DIR],
   ['deepseek-v41', 'fastdsv41', env.FASTLLM_HUB_FASTDSV41, env.FASTLLM_HUB_FASTDSV41_DIR],
+  ['hy4.1-flash', 'fasthy4flash', env.FASTLLM_HUB_FASTHY4FLASH, env.FASTLLM_HUB_FASTHY4FLASH_DIR],
 ].filter(([, , program, dir]) => program && dir)
 function exec(file, args, fail = false, childEnv = env) {
   const r = spawnSync(file, args, { encoding: 'utf8', env: childEnv, timeout: 180000 })

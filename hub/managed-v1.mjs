@@ -53,6 +53,7 @@ try {
         fastq4: ['chat/completions', 'completions', 'responses', 'messages'],
         fastnano: ['chat/completions', 'responses'],
         fastdsv41: ['chat/completions', 'completions'],
+        fasthy4flash: ['chat/completions', 'completions'],
         fastmuse: ['chat/completions'],
       }[model.engine]
       const expected = ['chat/completions', 'completions', 'responses', 'messages']

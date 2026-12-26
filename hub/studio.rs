@@ -53,6 +53,7 @@ fn model_inventory_pins_files_and_download_sources() {
             "qwen4" => ("fastq4", "tiktoken.model"),
             "nemo_nano" => ("fastnano", "tekken.json"),
             "deepseek_v41" => ("fastdsv41", "tokenizer.json"),
+            "hy_v4_flash" => ("fasthy4flash", "tokenizer.json"),
             "muse_glimmer" => ("fastmuse", "tokenizer.json"),
             other => panic!("missing catalog expectations for {other}"),
         };

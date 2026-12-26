@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { fromHub } from './checkout.mjs'
 const { modelLabel, summarize } = await import(fromHub('ui/metrics.ts'))
 test('model labels distinguish mounted engines with the same file format', () => {
-  for (const id of ['fastnano', 'fastdsv41', 'fastmuse']) {
+  for (const id of ['fastnano', 'fastdsv41', 'fastmuse', 'fasthy4flash']) {
     assert.equal(modelLabel({ id, local: true, quant: 'Safetensors' }), id)
   }
   assert.equal(modelLabel({ id: 'fastq4-fp8', quant: 'FP8' }), 'FP8')
