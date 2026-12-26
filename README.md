@@ -235,3 +235,7 @@ node run.mjs --config matrix.json --out runs/next \
 阈值为允许下降的百分比，默认 10。比较时检查矩阵、设备型号、驱动、显存、模型指纹、启动方案及每轮请求长度和命中量。条件变化会阻止直接比较。模型指纹取配置和索引摘要、分片文件名、大小和修改时间，正式发版还要校验权重清单。没有提供基线时只记录速度。
 
 后续分工与发布要求见 [ROADMAP.md](ROADMAP.md)。
+
+## Hub 测速指标
+
+四轮测速使用 FastLLM Bench 的[固定版本](vendor/fastllm-bench/package.json)计算指标。验收独立核对首轮零缓存、模型、上下文、并发和设备。日常运行不需要另行克隆 Bench。更新时在 Bench 源码目录执行 `npm run sync -- acceptance <验收仓库目录>`，追加 `--check` 可核对文件。

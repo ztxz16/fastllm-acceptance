@@ -1,7 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { fromHub } from './checkout.mjs'
 const { measure, report, markdown, summarizeBench } = await import(fromHub('ui/bench.ts'))
+
+test('Hub and acceptance use verified Bench files and the same scoring module', () => {
+  function verify(base) {
+    const manifest = JSON.parse(readFileSync(new URL('package.json', base), 'utf8'))
+    assert.match(manifest.revision, /^[0-9a-f]{40}$/)
+    for (const [path, digest] of Object.entries(manifest.sha256)) {
+      const file = readFileSync(new URL(path, base))
+      assert.equal(createHash('sha256').update(file).digest('hex'), digest, path)
+    }
+    assert.ok(manifest.sha256['core/metrics.js'])
+    return manifest.sha256['core/metrics.js']
+  }
+  const hub = verify(fromHub('vendor/fastllm-bench/package.json'))
+  const acceptance = verify(new URL('../vendor/fastllm-bench/', import.meta.url))
+  assert.equal(hub, acceptance)
+})
+
 const answer = {
   done: true,
   finish: 'length',

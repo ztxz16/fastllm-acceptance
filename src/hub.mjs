@@ -2,6 +2,7 @@ import { mkdtemp, open, readFile, readdir, stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { measure as measureRound, summarizeBench, workload } from '../vendor/fastllm-bench/core/metrics.js'
 import { check, exec, start, digest, signal } from './process.mjs'
 import { build, libraryEnv } from './images.mjs'
 
@@ -25,41 +26,22 @@ async function fingerprint(model) {
   )
   return hash.digest('hex')
 }
-const median = (items) => items.sort((a, b) => a - b)[1]
 export function measure(capture, id) {
   const { engine, rounds } = capture
   check(
     capture.schema === 'fastllm.capture.v1' &&
       engine?.id === id &&
       engine.context === options.context &&
-      engine.concurrency === 1 &&
+      engine.concurrency === options.concurrency &&
       Array.isArray(rounds) &&
-      rounds.length === 4,
+      rounds.length === workload.rounds,
     'invalid Hub capture',
   )
-  for (const r of rounds) {
-    check(
-      r.done === true &&
-        ['length', 'stop', 'eos'].includes(r.finish) &&
-        [r.first_us, r.last_us, r.cached, r.tokens, r.prompt].every(Number.isSafeInteger) &&
-        r.first_us > 0 &&
-        r.last_us > r.first_us &&
-        r.tokens >= 2 &&
-        r.cached >= 0 &&
-        r.prompt >= r.cached &&
-        r.prompt > 0,
-      'invalid or incomplete measurement ' + JSON.stringify(r),
-    )
-  }
-  const steady = rounds.slice(1)
-  const first = rounds[0]
-  check(first.cached === 0, 'first prompt already cached')
-  return {
-    rounds,
-    decode: median(steady.map((r) => ((r.tokens - 1) * 1e6) / (r.last_us - r.first_us))),
-    ttft: median(steady.map((r) => r.first_us / 1000)),
-    firstPromptRate: ((first.prompt - first.cached) * 1e6) / first.first_us,
-  }
+  const measured = rounds.map(measureRound)
+  const { decode, ttft } = summarizeBench(measured)
+  // The release baseline requires a cold first request, even when a user report would be valid.
+  check(measured[0].cached === 0, 'first prompt already cached')
+  return { rounds, decode, ttft, firstPromptRate: measured[0].prefill }
 }
 
 export function verifyPlan(plan, gpu, expected, id) {

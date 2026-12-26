@@ -29,6 +29,7 @@ if (name === 'rust') {
       'Cargo.lock',
       'Cargo.toml',
       'src',
+      'vendor/fastllm-bench/builtin.rs',
       'examples',
       'spec',
       'desktop/Cargo.toml',
