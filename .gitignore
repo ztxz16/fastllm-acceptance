@@ -1,0 +1,17 @@
+/.local/
+/runs/
+/images/
+/build/
+/target/
+node_modules/
+/matrix.json
+/release.json
+/local-release*.json
+*.local.json
+*.key
+*.token
+*.pem
+*.seed
+.env*
+core.[0-9]*
+*.log

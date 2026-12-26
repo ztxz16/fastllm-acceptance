@@ -1,0 +1,78 @@
+import { isDeepStrictEqual } from 'node:util'
+import { check } from './process.mjs'
+
+export function compare(current, base, limit) {
+  check(
+    base?.schema === 'fastllm.acceptance.v1' &&
+      base.status === 'PASS' &&
+      base.released === true &&
+      base.rows.every((r) => r.status === 'PASS'),
+    'baseline must be a completed successful run',
+  )
+  const benches = (r) => r.rows.filter((row) => row.kind === 'bench')
+  const coverage = (r) =>
+    r.rows
+      .map((t) =>
+        JSON.stringify([
+          t.kind,
+          t.engine,
+          t.sm ?? (['bench', 'plan'].includes(t.kind) ? r.gpu?.sm : undefined),
+          t.name,
+          t.simulate,
+          t.freeMiB,
+          t.expect,
+          t.rules,
+        ]),
+      )
+      .sort()
+  // Upgrade a pre-L1 report once. Keep every original check, including the
+  // exact set of probes and workload dimensions, in the comparison.
+  const added = (t) =>
+    t.kind === 'unit' || (t.kind === 'probe' && t.name === 'branches' && t.engine === 'fastq4')
+  let comparable = current
+  if (current.selection?.l1 && base.selection?.l1 === undefined && !base.rows.some(added)) {
+    const extra = current.rows.filter(added)
+    check(
+      extra.some((t) => t.kind === 'unit') && extra.every((t) => t.status === 'PASS'),
+      'incomplete L1 evidence',
+    )
+    comparable = { ...current, rows: current.rows.filter((t) => !added(t)) }
+    if (current.baseline) current.baseline.extendedL1 = true
+  }
+  check(isDeepStrictEqual(coverage(comparable), coverage(base)), 'acceptance matrix changed')
+  for (const t of current.rows.filter((t) => t.kind === 'paths')) {
+    const ref = base.rows.find((x) => x.kind === 'paths' && x.name === t.name)
+    check(t.status === 'PASS' && ref?.status === 'PASS', 'incomplete path evidence')
+    for (const field of ['precision', 'speculative', 'tokens', 'tokenDigest']) {
+      check(t.data[field] === ref.data[field], 'path regression ' + t.name + ' ' + field)
+    }
+  }
+  const key = (r) => r.engine + '-' + r.freeMiB
+  check(benches(current).length > 0, 'no benchmarks to compare')
+  for (const k of ['sm', 'name', 'driver', 'totalMiB'])
+    check(current.gpu[k] === base.gpu[k], 'different GPU or driver')
+  for (const row of benches(current)) {
+    const ref = benches(base).find((r) => key(r) === key(row))
+    const a = row.data,
+      b = ref.data
+    check(
+      row.status === 'PASS' && ref.status === 'PASS' && a?.answer === '42' && b?.answer === '42',
+      'incomplete benchmark',
+    )
+    for (const field of ['mode', 'memory', 'precision', 'options', 'checkpoint', 'launch']) {
+      check(a[field] != null && isDeepStrictEqual(a[field], b[field]), 'incompatible ' + field)
+    }
+    const workload = (d) => d.rounds.map((r) => [r.prompt, r.cached, r.tokens, r.finish])
+    check(isDeepStrictEqual(workload(a), workload(b)), 'different prompt, cache or decode lengths')
+    check(
+      [a.decode, b.decode].every((n) => Number.isFinite(n) && n > 0),
+      'invalid decode measurement',
+    )
+    const change = 100 * (a.decode / b.decode - 1)
+    row.delta = change
+    if (a.decode < b.decode * (1 - limit / 100)) {
+      row.status = 'FAIL'
+      row.error = 'Decode 下降 ' + (-change).toFixed(1) + '%，允许 ' + limit + '%'
+    }
+  }
+}

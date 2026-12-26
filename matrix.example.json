@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "runtime": "../fastllm-runtime",
+  "images": "../images",
+  "hub": "../bin/fastllm-hub",
+  "gpu": 0,
+  "jobs": 4,
+  "engines": [
+    {
+      "id": "fastq4",
+      "targets": [75, 80, 86, 89, 120],
+      "model": "/models/qwen4-nvfp4",
+      "fp8": "/models/qwen4-fp8"
+    },
+    {
+      "id": "fastnano",
+      "targets": [75, 80, 86, 89, 120],
+      "model": "/models/nano"
+    },
+    {
+      "id": "fastmuse",
+      "targets": [75, 80, 86, 89, 120],
+      "model": "/models/muse"
+    },
+    {
+      "id": "fastdsv41",
+      "targets": [75, 80, 86, 89, 120],
+      "build": "sm75-80-86-89-120",
+      "model": "/models/deepseek-v4.1-flash"
+    }
+  ],
+  "compute": [75, 80, 86, 89, 120],
+  "pressure": [
+    {
+      "id": "fastq4",
+      "freeMiB": 16384,
+      "expect": "hybrid",
+      "action": "bench"
+    },
+    {
+      "id": "fastmuse",
+      "freeMiB": 16384,
+      "expect": "shortage",
+      "action": "plan"
+    },
+    {
+      "id": "fastmuse",
+      "freeMiB": 40960,
+      "expect": "gpu",
+      "action": "bench"
+    }
+  ]
+}
