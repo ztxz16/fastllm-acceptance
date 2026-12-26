@@ -86,6 +86,8 @@ async function identity(cfg, e, sm) {
 
 // Developer mode only. The full and release runs always execute all planners.
 export async function quickInspect(cfg, out, e, sm) {
+  // HY planner evidence lives outside the cached Runtime image record.
+  if (e.id === 'fasthy4flash' && e.model) return inspect(cfg, out, e, sm)
   let info
   try {
     info = await identity(cfg, e, sm)

@@ -1,6 +1,6 @@
-import { readFile, mkdir } from 'node:fs/promises'
+import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { join, delimiter } from 'node:path'
-import { exec, check } from './process.mjs'
+import { exec, check, digest } from './process.mjs'
 
 const expectedPlans = {
   fastq4: ['hybrid', 'mtp', 'strict', 'w4a4', 'w4a8', 'fp8_on_packed', 'fp8'],
@@ -65,14 +65,66 @@ export function inspectReport(r, engine, sm, simulate) {
   }
 }
 
+// Runtime 0.2 has no Hy4.1-specific simulation fixtures. Preserve its original
+// image report and run the INT4 planner independently with CUDA hidden.
+export async function hyPlans(plan, sm) {
+  const base = {
+    schema: 1,
+    sm,
+    gpu_mib: 49152,
+    host_mib: 131072,
+    context: 4096,
+    cards: 1,
+    concurrency: 1,
+    speculative: 'dfly',
+    draft_tokens: 4,
+    kv: 'bf16',
+    candidate: 0,
+  }
+  const result = await plan(base)
+  const p = result.plans?.[0]
+  check(
+    result.schema === 1 &&
+      result.engine === 'fasthy4flash' &&
+      p?.mode === 'hybrid' &&
+      p.context === base.context &&
+      p.concurrency === 1 &&
+      p.kv === 'bf16' &&
+      p.speculative === 'dfly' &&
+      p.draft_tokens === 4 &&
+      p.estimate_mib?.peak <= base.gpu_mib &&
+      p.estimate_mib?.host <= base.host_mib,
+    'invalid Hy4.1 Flash hybrid DFly plan',
+  )
+  const plans = { dfly: 'hybrid, BF16 KV, DFly2.1 x4' }
+  for (const [name, change, reason] of [
+    ['wrong_sm', { sm: 999 }, 'GPU architecture mismatch'],
+    ['multi_slot', { concurrency: 2 }, 'DFly requires one sequence without PP'],
+  ]) {
+    try {
+      await plan({ ...base, ...change })
+    } catch (error) {
+      check(
+        error.message.includes('exit 1 ') && error.message.includes(reason),
+        'unexpected planner error: ' + error.message,
+      )
+      plans[name] = 'rejected: ' + reason
+      continue
+    }
+    throw Error('expected planner rejection for ' + name)
+  }
+  return plans
+}
+
 export async function inspect(cfg, out, e, sm) {
   const dir = join(out, 'images', e.id, 'sm' + sm)
+  const hy = e.model && e.id === 'fasthy4flash'
   await mkdir(dir, { recursive: true })
   const args = [
     '-DBUILD=' + build(cfg, e, sm),
     '-DSM=' + sm,
     '-DOUTPUT=' + dir,
-    '-DLEVEL=' + (e.model ? 'simulate' : 'image'),
+    '-DLEVEL=' + (e.model && !hy ? 'simulate' : 'image'),
   ]
   if (e.model) args.push('-DMODEL=' + e.model)
   if (e.fp8) args.push('-DFP8_MODEL=' + e.fp8)
@@ -88,10 +140,32 @@ export async function inspect(cfg, out, e, sm) {
     }
     throw err
   }
-  return inspectReport(
-    JSON.parse(await readFile(join(dir, 'report.json'), 'utf8')),
-    e.id,
-    sm,
-    Boolean(e.model),
-  )
+  const record = JSON.parse(await readFile(join(dir, 'report.json'), 'utf8'))
+  const data = inspectReport(record, e.id, sm, Boolean(e.model && !hy))
+  if (hy) {
+    check(
+      record.checks.plan?.status === 'PASS' && record.planning?.plans?.[0]?.speculative === 'off',
+      'missing Hy4.1 Flash non-speculative plan',
+    )
+    const exe = join(build(cfg, e, sm), e.id)
+    const env = { ...libraryEnv(cfg, sm), CUDA_VISIBLE_DEVICES: '' }
+    data.plans = await hyPlans(
+      async (request) =>
+        JSON.parse(
+          await exec(exe, ['--plan-json', e.model], {
+            env,
+            timeout: 90000,
+            input: JSON.stringify(request) + '\n',
+          }),
+        ),
+      sm,
+    )
+    const library = join(build(cfg, e, sm), 'engine', 'libhy4_engine.so')
+    check(
+      (await digest(exe)) === data.exe && (await digest(library)) === data.image,
+      'engine changed during planning',
+    )
+    await writeFile(join(dir, 'hy-plans.json'), JSON.stringify(data.plans, null, 2))
+  }
+  return data
 }

@@ -30,6 +30,14 @@ const suite = {
     ['verify_pipeline_test', 'CPU', '验证流水线、分片及调度'],
     ['pool_test', 'CPU', '外部分配入池、封存和跨线程归还'],
   ],
+  fasthy4flash: [
+    ['test_host', 'CPU', '混元专家主存计算'],
+    ['test_host_isa', 'CPU', '主机指令集分派'],
+    ['pool_test', 'CPU', '主存池与封存'],
+    ['chat_test', 'CPU', '聊天模板与消息格式'],
+    ['launch_test', 'CPU', '混推预算、并行与 DFly2.1 规划'],
+    ['grouped_test', 'GPU', '混元分组专家、注意力与投影'],
+  ],
   runtime: [
     ['draft', 'CPU', '统计窗口、前缀因果性和成本拟合'],
     ['pages', 'CPU', 'KV 换入换出、回滚及专家映射'],

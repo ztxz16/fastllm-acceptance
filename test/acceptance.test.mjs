@@ -3,14 +3,36 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { config } from '../src/config.mjs'
 import { harness } from '../src/gpu.mjs'
-import { inspectReport } from '../src/images.mjs'
+import { inspectReport, hyPlans } from '../src/images.mjs'
 import { measure, verifyPlan } from '../src/hub.mjs'
 import { compare } from '../src/baseline.mjs'
 import { html } from '../src/report.mjs'
 
+test('Hy4.1 requires hybrid DFly evidence and specific rejection reasons', async () => {
+  const simulate = async (r) => {
+    if (r.sm === 999) throw Error('hy exit 1 GPU architecture mismatch')
+    if (r.concurrency === 2) throw Error('hy exit 1 DFly requires one sequence without PP')
+    return {
+      schema: 1,
+      engine: 'fasthy4flash',
+      plans: [{ ...r, mode: 'hybrid', estimate_mib: { peak: 45000, host: 60000 } }],
+    }
+  }
+  assert.equal(Object.keys(await hyPlans(simulate, 120)).length, 3)
+  await assert.rejects(
+    hyPlans((r) => simulate({ ...r, sm: 120 }), 120),
+    /wrong_sm/,
+  )
+  await assert.rejects(
+    hyPlans((r) => simulate({ ...r, draft_tokens: 0 }), 120),
+    /invalid Hy/,
+  )
+})
+
 test('matrix is explicit and unambiguous', () => {
   const sample = JSON.parse(readFileSync(new URL('../matrix.example.json', import.meta.url)))
-  assert.equal(config(sample).engines.length, 4)
+  assert.deepEqual(config(sample).engines.find((e) => e.id === 'fasthy4flash').targets, [120])
+  assert.equal(config(sample).engines.length, 5)
   assert.throws(() => config({ ...sample, gpu: null }))
   assert.throws(() => config({ ...sample, compute: [], pressure: [], gpu: -1 }))
   assert.throws(() => config({ ...sample, compute: [75, 75] }))

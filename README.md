@@ -72,7 +72,7 @@ node run.mjs --config matrix.json --perf --baseline runs/perf-base/report.json -
 
 ### L1 构建条件和证据范围
 
-使用 Linux 的 CMake Ninja 构建树，保留源码、编译对象和 Runtime 静态库。本机目标的 FastNano、FastMuse 和 FastDSV41 需要开启 `BUILD_TESTING=ON` 并提供仓库的独立测试目标。FastQ4 使用原始链接对象和分配拦截参数，测试程序单独链接，无需导出内部符号。图节点取证需要支持 `cudaFuncGetName` 的 CUDA Toolkit。不同 compute 可通过 `compilers` 选用不同的 nvcc。
+使用 Linux 的 CMake Ninja 构建树，保留源码、编译对象和 Runtime 静态库。本机目标的 FastNano、FastMuse、FastDSV41 和 FastHY4Flash 需要开启 `BUILD_TESTING=ON` 并提供仓库的独立测试目标。FastQ4 使用原始链接对象和分配拦截参数，测试程序单独链接，无需导出内部符号。图节点取证需要支持 `cudaFuncGetName` 的 CUDA Toolkit。不同 compute 可通过 `compilers` 选用不同的 nvcc。
 
 快检先通过 Ninja 预演核对构建产物。源码或构建配置已过期时，请先构建对应引擎。非 Ninja 构建仅支持 L0，此时重新检查镜像并记录未验证构建时效。首次 L1 会编译缺少的独立测试和适配程序。后续按依赖和链接输入摘要复用产物。比较快检速度时请区分冷编译和缓存命中。
 
@@ -82,6 +82,7 @@ node run.mjs --config matrix.json --perf --baseline runs/perf-base/report.json -
 | FastNano | 注意力、分组 MoE、递归、混推路由、批量草稿分配与回滚、内存拦截 |
 | FastMuse | GGUF 投影、嵌入、预填充，DFlash2 分档、前缀和工作区约束，内存拦截 |
 | FastDSV41 | 分组专家和 CPU 参考对照、DSpark 单卡与混合 TP 选宽、验证调度和内存池 |
+| FastHY4Flash | 主机算子与指令集、内存池、启动规划、聊天和分组算子 |
 | Runtime | 草稿统计与决策、页管理与专家映射、KV 借还和工作区预算 |
 
 FastQ4 数值组使用固定小张量。双层递归共用工作区，预捕获 8 种宽度，封存分配器后先完整回放，再恢复前缀状态回放后缀，共 19 次。比较输出与最终状态，检查受保护接口的分配拦截计数。
@@ -124,6 +125,8 @@ do
     -P ../fastllm-runtime/acceptance/Build.cmake || exit 1
 done
 ```
+
+FastHY4Flash 目前只声明 Linux SM120。单独用 `-DENGINE=../fasthy4flash -DSMS=120` 构建，模型目录指向 Hy4.1 Flash INT4。验收在镜像检查后独立调用规划器，检查关闭推测、单路 DFly、错误架构及不支持的并发。尚未纳入独立算子性能基线和实卡生成示例。
 
 各引擎默认读取 `images/<id>/sm<架构>`。多目标二进制通过 `build` 指定共同子目录。FastDSV41 的旧架构只验证 GGUF 命令行镜像和 Hub 正确拒绝不支持的请求。模型规划使用引擎约定的参考权重，FastQ4 同时提供 NVFP4 的 `model` 和 `fp8`。
 

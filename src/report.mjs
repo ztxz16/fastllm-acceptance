@@ -12,6 +12,7 @@ const names = {
   fastnano: 'FastNano',
   fastmuse: 'FastMuse',
   fastdsv41: 'FastDSV41',
+  fasthy4flash: 'FastHY4Flash',
   runtime: 'Runtime',
 }
 const engine = (id) => esc(names[id] ?? id)

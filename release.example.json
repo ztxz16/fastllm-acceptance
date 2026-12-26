@@ -27,6 +27,11 @@
       "targets": [75, 80, 86, 89, 120],
       "build": "sm75-80-86-89-120",
       "model": "/models/deepseek-v4.1-flash"
+    },
+    {
+      "id": "fasthy4flash",
+      "targets": [120],
+      "model": "/models/Hy4.1-flash-INT4"
     }
   ],
   "compute": [75, 80, 86, 89, 120],

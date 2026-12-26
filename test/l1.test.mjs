@@ -48,6 +48,9 @@ test('one Runtime suite per matrix and a distinct identity for each engine test'
   assert.equal(rows.filter((t) => t.device === 'GPU').length, 6)
   assert.equal(new Set(rows.map((t) => t.engine + '/' + t.name)).size, rows.length)
   assert.throws(() => unitRows({ engines: [{ id: 'unknown' }] }, () => {}))
+  const hy = unitRows({ engines: [{ id: 'fasthy4flash' }] }, (kind, t) => ({ kind, ...t }))
+  assert.ok(hy.some(t => t.name === 'launch_test' && t.device === 'CPU'))
+  assert.ok(hy.some(t => t.name === 'grouped_test' && t.device === 'GPU'))
 })
 const graph = 'graph=Kernel nodes=1 '
 function proof(id) {

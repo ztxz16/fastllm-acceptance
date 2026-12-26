@@ -37,7 +37,7 @@ export function trapSignals() {
 export function start(
   file,
   args,
-  { env = {}, timeout = 120000, cwd, clean = false, outputLimit = 1024 * 1024 } = {},
+  { env = {}, timeout = 120000, cwd, clean = false, outputLimit = 1024 * 1024, input } = {},
 ) {
   signal.throwIfAborted()
   const inherited = Object.fromEntries(
@@ -60,6 +60,7 @@ export function start(
     stderr = (stderr + chunk).slice(-16384)
   })
   child.stdin.on('error', () => {}) // EPIPE when a short-lived helper has already exited.
+  if (input !== undefined) child.stdin.end(input)
   const timer = setTimeout(() => {
     expired = true
     killGroup(child, 'SIGKILL')
