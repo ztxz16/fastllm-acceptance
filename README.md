@@ -4,7 +4,7 @@
 
 ## 快速开始
 
-验收机使用 Linux、Node.js 22 以上、CMake 3.24 以上、CUDA Toolkit、nvidia-smi 和 util-linux 的 flock。GPU 验收没有 npm 包依赖。显存占用工具使用 C++17 和 CUDA。运行完整矩阵还需要带 `bench card --json` 的 FastLLM Hub、本地模型目录、Runtime 0.2 的源码树和引擎构建目录。配置、构建目录和程序均应来自可信来源。
+验收机使用 Linux、Node.js 22.2 以上、CMake 3.24 以上、CUDA Toolkit、nvidia-smi 和 util-linux 的 flock。GPU 验收没有 npm 包依赖。显存占用工具使用 C++17 和 CUDA。运行完整矩阵还需要带 `bench card --json` 的 FastLLM Hub、本地模型目录、Runtime 0.2 的源码树和引擎构建目录。配置、构建目录和程序均应来自可信来源。
 
 ```sh
 node --test
@@ -39,13 +39,80 @@ node run.mjs --config matrix.json --quick
 - `--quick` 跳过发布包、显存压力、模型加载和生成。配置同时包含引擎和 compute 目标时默认加入 L1。指定 `--engine` 或 `--sm` 会收窄到 L0，指定引擎会省略公共探针。`--l1` 显式要求实卡算子检查，可按引擎筛选。L1 和定向模型测试要求目标含物理 SM。
 - `.local/cache` 保存编译产物和快检的镜像证据。快检会运行引擎描述命令，检查二进制、模型元数据、规划脚本、工具链和依赖变化。缓存损坏或输入变化会重新检查。只使用自己可写的可信缓存目录。
 - 完整模式和发版模式始终重做镜像与规划。CUDA 探针共用一个进程。探针与 L1 用例每次实际执行。`--rebuild` 绕过验收程序的镜像和编译缓存，引擎自带的测试目标仍由 Ninja 增量构建。模型推理结果从不复用。
-- 快检仅使用 `gpu` 指定的主卡，减少同时创建 CUDA 上下文的开销。发版默认启用 L1 并允许多卡并行。指定 `--single` 可强制单卡。
+- 快检只使用 `gpu` 指定的主卡。日常诊断可以用 `--single` 限制为单卡。发版启用 L1 和双卡 TP，不能指定 `--single`。
 - `jobs` 控制 CPU 任务并行度，默认 4，范围 1 至 16。`workers` 可列出额外物理卡编号，默认空数组。只有同型号、同显存、同驱动和同 SM 的空闲卡参与。每卡顺序执行，同一时刻可在不同卡上跑不同模型。单机共享 CPU 和磁盘仍会影响耗时。
 - 成功后自动清理本次临时工作目录。指定 `--keep-work` 或验收失败时保留诊断文件。不要同时让多台机器写入同一输出目录。
 
+### 逐模型功能验收
+
+`features.catalog` 指向 Hub 的 `src/studio/models.json`，同目录需有 `drafts.json` 和 `plugins.json`。`features.sources` 指向各引擎源码目录的共同父目录。默认布局见 [matrix.example.json](matrix.example.json)。主模型按目录 ID 分开验收，FastQ4 的 NVFP4 和 FP8 分别使用 `model` 和 `fp8`。增加主模型时同步更新 `src/features/catalog.mjs` 中的启动规则和必测项，缺少映射会阻止全量通过。
+
+```sh
+# 清点目录、引擎声明与 SM，无需 GPU 或本地权重，Windows 也可运行
+node run.mjs --config matrix.json --inventory
+# 在 Linux 实卡上通过独立的 Hub 实例运行一个模型、一个引擎或全部上架主模型
+node run.mjs --config matrix.json --features --model fastq4-fp8
+node run.mjs --config matrix.json --features --engine fastq4
+node run.mjs --config matrix.json --features
+```
+
+- 启动前核对目录文件大小及索引、配置等元数据的 SHA-256。验收不会下载文件或逐字节重算大权重分片的摘要。权重入库时仍应校验完整文件。
+- 首次启动使用空选项，检查设备、显存与主存预算、实际计划和运行能力。通过 Hub API 核对确定性短答、流式多轮、工具参数与结果回填、前缀复用、双请求重叠与输出隔离、中断后补位、引擎请求与 token 统计、停止和回收。工具响应由验收器本地生成。
+- 默认计划未覆盖前缀或双并发时，另启 4096 上下文、双槽、前缀开启、推测关闭的场景。混元 INT4 再用独立的单槽视觉配置核对两张不同颜色的 PNG。多卡分配独立用例，单模型仅使用一张卡。
+- JSON 的 `features.models` 保存声明、条件和必测项，`features.matrix` 按主模型和 SM 区分实测、构建、模拟与声明，`rows` 保留每项证据。仅声明、仅原生、未测、阻塞及过期均不能充当实测通过。推测提议量和图回放数仅供观察，动态选宽、整图命中率及 KV 借还需要专门的执行证据。草稿与媒体插件单独列出，不计入主模型通过率。
+- `--features` 只运行所选主模型，不检查包签名。CI 判断发版时须核对 `selection.mode` 为 `release`。独立的 `--inventory`、`--quick` 和不带模式参数的普通矩阵不会执行这组功能用例。
+
+### P2 高级功能验收
+
+`--advanced` 直接运行原生 CLI。主卡填在 `gpu`，第二张同 SM 的空闲卡填在 `features.peer`。可以复用 `workers` 中的卡，P2 在其他任务释放设备后独占运行。仅查单卡推测可用 `--single`，此时跳过 TP2 及随 TP2 执行的专家交换。
+
+```sh
+node run.mjs --config matrix.json --advanced --model fastq4-fp8 --single
+node run.mjs --config matrix.json --advanced --engine fastnano
+node run.mjs --config matrix.json --advanced
+```
+
+| 主模型 | 单卡验证 | 双卡验证 |
+|---|---|---|
+| FastQ4 NVFP4、FP8 | MTP，严格模式 | TP2、双 rank 就绪 |
+| FastNano | MTP、跨 KV 容量边界的专家列借还 | TP2 |
+| FastMuse | DFlash2、FP8 KV、低接受率对话，核对 0、3、7 档统计 | 原生 TP2，依赖 P2P |
+| FastDSV41 | DSpark、Block32 专家替换压力测试，36 GiB 缓存，独占槽上限 2000 | 混推 TP2 |
+| FastHY4Flash | DFly、CUPTI 记录实际图启动 | 混推 TP2、专家分片和替换 |
+
+- 单卡分别运行动态、固定草稿，各生成 96 个 token。验证图按有效验证批次统计，要求两组均有回放，命中率 100%，无回退、无运行中重捕获。按候选数和轮数复算提议总数，排除固定宽度在输出末尾截短。此结论仅覆盖当前推测验证路径，不涵盖普通解码、预填充或 TP 图。
+- TP2 需要短答正确，且 `nvidia-smi pmon -s um` 在同一次采样中看到相同推理 PID 在两张卡各驻留至少 1024 MiB 并有 SM 活动。需要主机 PID 可见且驱动支持逐进程统计。该指标覆盖进程生命周期，不衡量通信带宽或逐层负载均衡。
+- 借还按实际容量变化计，检查跨过 KV 边界和整列归还。专家交换要求替换计数大于零。缓存大小、预捕获数量和单向计数都不能代替执行证据。
+- DSpark 对照使用相同的专家交换上限，实际独占槽由引擎扣除工作区后决定。该压力场景不代表默认布局。无候选的单行回放单独列出，既不计入草稿数也不作为动态选宽证据。单行回退同样阻止通过。
+- FastDSV41 原生验收优先校验模型目录内的 `engram_meta.json`。若缺失且配置、词表与 1214 完全匹配，使用 Hub 目录中随附的 `engram/dsv41-1214.json`，仅写入本次运行的私有缓存。不会修改模型目录。
+- FastMuse 在 `engines[].draft` 配置配套的 DFlash2 目录，检查完整 SHA-256。混元验证需要 g++、CUDA 12 以上及 CUPTI 头文件和库，优先使用 `compilers[SM]` 对应的 Toolkit，其次使用 `CUDA_HOME` 或 `/usr/local/cuda`。探针仅注入验收进程。捕获布局变化时必须重新核对适配。
+- 报告按模型和物理 SM 记录 `verify`、`tp2` 两个场景及各项证据。独立运行的通过状态只代表所选路径。贪心输出另列摘要和首个差异位置，FastNano 比较输出字符，其余比较 token ID。动态与固定输出不一致会提示复核并拦截 `--release`。
+- FastQ4 额外关闭推测，在同一进程中用相同输入连续生成三次，要求严格模式、无前缀命中、逐 token 解码。普通解码自身不稳定或缺少对照也会拦截发版。报告记录首个分歧的 token 序号和各次 ID。这个对照单独检查重复性，不要求普通解码与多行验证逐位相同。
+
+### 并发、长上下文和混推
+
+用 `features` 目录中的 FastQ4 NVFP4 做代表性压力检查。使用一张空闲卡，默认快检不加载这些权重。排查问题时可只启动失败的配置。
+
+```sh
+node run.mjs --config matrix.json --stress
+node run.mjs --config matrix.json --stress --case concurrency
+node run.mjs --config matrix.json --stress --case long
+node run.mjs --config matrix.json --stress --case hybrid
+node run.mjs --config matrix.json --stress --case combined
+```
+
+| 场景 | 通过条件 |
+|---|---|
+| concurrency | 严格模式、自动阈值 MTP、2048 上下文。一次加载依次发送 8 路和 32 路不同编号的流式请求。Hub 同时活跃请求峰值达到目标，各回复编号正确，完成数与输出 token 数吻合。每组独立检查 MTP 提议、接受与批量图回放增量 |
+| long | 单卡纯 GPU 严格模式，关闭推测和前缀缓存。一次加载依次验证 8K 和 32K，核对实际输入长度、缓存计数与开头编号。两次请求的 Prefill 图回放增量分别至少为 8192 和 32768 行 |
+| combined | 仅按需运行。单卡纯 GPU 严格模式，34K 上下文、32 个槽位、自动阈值 MTP。一次启动依次执行 8 路和 32 路短请求、单路 8K 和 32K 检索，分别核对回放增量。需要足够显存同时保留各槽位的 KV 和图 |
+| hybrid | 将物理可用显存限制在约 16 GiB，检查 Hub 规划、实际专家布局、测速、算术回答及资源回收。正式验收复用同一条压力用例 |
+
+默认验收分别启动高并发与长输入场景。每组启动后请求共用 60 秒超时，启动、指标读取和回收另有超时。短请求使用重复数字检查串流，端到端速率只用于同场景比较。切换到严格模式后，请用新版本重建长输入性能基线。
+
 ### 算子耗时与融合检查
 
-单独运行 `--perf` 可在一张空闲 NVIDIA 卡上比较多个虚拟架构的编译分支。只使用 `gpu`，不加载模型。默认快检和完整发版不会自动运行这一项。建议将它作为独立的发版检查步骤。
+单独运行 `--perf` 可在一张空闲 NVIDIA 卡上比较多个虚拟架构的编译分支。只使用 `gpu`，不加载模型。快检跳过该阶段。完整发版先检查算子，融合退化或延迟超限时跳过大模型加载。
 
 ```sh
 node run.mjs --config matrix.json --perf --engine fastnano --sm 75
@@ -61,6 +128,7 @@ node run.mjs --config matrix.json --perf --baseline runs/perf-base/report.json -
 | FastNano | 4K 稀疏注意力的 4 行验证与 64 行预填充，MXFP4 的 64 行 Top-10 MoE |
 | FastMuse | Q4_K、IQ3_XXS 的 1、4、32、256 行投影 |
 | FastDSV41 | MXFP4 分组门控与下投影，4、8、16 行 Top-6。直接调用目标分组算子，只验证算子本身，无法据此推断服务端选路或模型支持 |
+| FastHY4Flash | SM120 的 1、8 行残差与 iHC 融合、37 行 iHC 分块投影、8 行专家路由。先运行原生数值对照，再检查每种输入各自的单节点图 |
 
 双层递归共用工作区，预填充分八次回放，每次处理八行。耗时按完整输入统计。计时结束后单独封存分配器，复核 19 次严格回放。FastDSV41 的下投影默认与顺序累加比较。若 BF16 只相差一个相邻值，SIMT 还须与 CPU 复现的 16 路归约完全一致，MMA 还须经双精度点积确认在舍入中点且与最近偶数舍入一致。报告保留每组差异。
 
@@ -126,7 +194,7 @@ do
 done
 ```
 
-FastHY4Flash 目前只声明 Linux SM120。单独用 `-DENGINE=../fasthy4flash -DSMS=120` 构建，模型目录指向 Hy4.1 Flash INT4。验收在镜像检查后独立调用规划器，检查关闭推测、单路 DFly、错误架构及不支持的并发。尚未纳入独立算子性能基线和实卡生成示例。
+FastHY4Flash 目前只声明 Linux SM120。单独用 `-DENGINE=../fasthy4flash -DSMS=120` 构建，模型目录指向 Hy4.1 Flash INT4。验收在镜像检查后独立调用规划器，检查关闭推测、单路 DFly、错误架构及不支持的并发。逐模型验收还要求启用视觉构建。算子基线使用 `grouped_test` 的编译和链接配置。
 
 各引擎默认读取 `images/<id>/sm<架构>`。多目标二进制通过 `build` 指定共同子目录。FastDSV41 的旧架构只验证 GGUF 命令行镜像和 Hub 正确拒绝不支持的请求。模型规划使用引擎约定的参考权重，FastQ4 同时提供 NVFP4 的 `model` 和 `fp8`。
 
@@ -143,14 +211,16 @@ FastHY4Flash 目前只声明 Linux SM120。单独用 `-DENGINE=../fasthy4flash -
 
 ## 候选发布包
 
-参考 [release.example.json](release.example.json) 配置实际的模型文件、构建目录和两份离线签名目录。仅在指定的引擎、模型、架构组合上给出结论。首轮可以不传基线，审核后固定通过的 JSON。
+参考 [release.example.json](release.example.json) 配置实际的模型文件、构建目录和两份离线签名目录。先用已知正常的版本建立完整基线，审核并固定通过的 JSON 及其摘要。`--record-baseline` 只产生参考结果，CI 放行须确认 `selection.mode` 为 `release`、报告通过、基线摘要已经批准且使用正式签名包。
 
 ```sh
-node run.mjs --config release.json --release --out runs/rc1
-node run.mjs --config release.json --release --baseline runs/rc1/report.json --out runs/rc2
+node run.mjs --config release.json --record-baseline --out runs/reference
+node run.mjs --config release.json --release --baseline runs/reference/report.json --max-drop 10 --out runs/rc
 ```
 
-`--release` 禁止裁剪，要求本机镜像、覆盖全部目标的探针、模型规划、真实路径用例和升级测速。对照已签名目录双向检查 Linux x86_64 CUDA 引擎包。仅 CLI 的构建由引擎清单的 `primary` 区分。CI 还应固定并核对批准的矩阵与发布清单摘要，防止同时漏配目标和包。
+两种模式都执行 `src/release.mjs` 中的最低要求。FastQ4、FastNano、FastMuse、FastDSV41 各覆盖 SM75、80、86、89、120，FastHY4Flash 覆盖 SM120。示例共 21 个引擎与架构组合、199 个算子输入、6 个主模型条目、5 条真实路径和 3 条显存压力用例。配置可以扩展，删减必测项会失败。算子输入含模拟架构，旧架构的 FastDSV41 镜像仅检查 CLI 和 Hub 拒绝行为。
+
+配置 `features` 和 `features.peer`，在物理 SM 上用已校验的候选包执行逐模型功能、压力和 P2 必测项。签名目录与 Linux x86_64 CUDA 引擎包双向核对。缺项、阻塞或失败均返回非零退出码。`--release` 还对比算子延迟与融合、首轮输入速率、Decode、两档并发吞吐和两档长输入端到端速率。硬件、模型目录或工作负载变化后须重新审核基线。
 
 - `packages.folder` 和 `previous` 分别指向候选目录和旧版目录，包含 `catalog.json`、`catalog.sig` 和离线包。`key` 来自独立信任源。`floor` 是候选目录允许的最低序号，旧版序号必须更低。演练目录用 `REHEARSAL.txt` 标记。验收程序不签名、不发布。
 - 通过 Hub 的 `verify` 和 `stage` 校验包，核对主程序和 CUDA 镜像摘要。共享运行库只展开一次，在各隔离目录内硬链接。清理开发环境变量后运行 `ldd` 和 `--describe-json`。报告中 `systemCUDA` 列出由系统提供的 CUDA 相关库，发布前还需在干净系统上验证。
@@ -179,7 +249,7 @@ FastQ4 和 FastMuse 记录短序列 token ID 摘要，默认 16 个 token。可�
 
 ```sh
 node stage-models.mjs --config release.json --engine fastq4 --root /fast/qa-models --out local-release.json --jobs 4
-node run.mjs --config local-release.json --release
+node run.mjs --config local-release.json --release --baseline runs/reference/report.json
 ```
 
 准备程序生成一份新的绝对路径配置，拒绝覆盖已有文件。每次更新权重后使用原始配置重新准备，换一个输出文件名。命中时只检查源文件和缓存的设备、inode、长度和时间戳，避免扫描整套权重。缓存按版本保留，定期按需清理。准备时间独立于测试时间。正式权重摘要仍由发布系统校验。
@@ -205,7 +275,7 @@ node windows.mjs --hub .\fastllm-hub.exe --folder .\preview --key .\trusted\publ
 | plan | 预留显存后，Hub 选卡、可用预算和首选方案符合预期 | 实际资源压力下的启动判断 |
 | bench | 在 plan 之上完成启动、四轮测速、固定答案、停止和显存释放 | 当前实卡的短程端到端可用性 |
 
-单项通过只覆盖配置列出的范围。镜像里的 GDN、分组 MoE 等符号无法证明推理时命中。示例中 FastDSV41 缺少真实生成用例，需在可容纳权重的机器上另行配置。固定算术答案用于发现明显异常，模型精度另行验收。
+单项通过只覆盖配置列出的范围。镜像里的 GDN、分组 MoE 等符号无法证明推理时命中。FastDSV41 真实生成由逐模型功能与 P2 覆盖。固定算术答案用于发现明显异常，模型精度另行验收。
 
 ### CUDA 分支
 
@@ -235,7 +305,7 @@ node run.mjs --config matrix.json --out runs/next \
   --baseline runs/candidate/report.json --max-drop 10
 ```
 
-阈值为允许下降的百分比，默认 10。比较时检查矩阵、设备型号、驱动、显存、模型指纹、启动方案及每轮请求长度和命中量。条件变化会阻止直接比较。模型指纹取配置和索引摘要、分片文件名、大小和修改时间，正式发版还要校验权重清单。没有提供基线时只记录速度。
+阈值为允许下降的百分比，默认 10。比较时检查矩阵、设备型号、驱动、显存、模型指纹、启动方案及每轮请求长度和命中量。条件变化会阻止直接比较。模型指纹取配置和索引摘要、分片文件名、大小和修改时间，正式发版还要校验权重清单。独立测速允许只记录速度，正式发版必须提供完整基线。
 
 后续分工与发布要求见 [ROADMAP.md](ROADMAP.md)。
 

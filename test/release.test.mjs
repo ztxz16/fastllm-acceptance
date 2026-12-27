@@ -23,7 +23,7 @@ test('compiler cache ignores duplicated PATH entries without losing lookup order
 })
 test('release example selects real work and cannot be filtered', () => {
   const cfg = config(JSON.parse(readFileSync(new URL('../release.example.json', import.meta.url))))
-  assert.equal(select(cfg, { release: true }).mode, 'release')
+  assert.equal(select(cfg, { release: true, baseline: 'previous.json' }).mode, 'release')
   assert.throws(() => select(cfg, { release: true, sm: '120' }))
 })
 

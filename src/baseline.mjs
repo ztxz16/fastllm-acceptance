@@ -1,5 +1,38 @@
 import { isDeepStrictEqual } from 'node:util'
 import { check } from './process.mjs'
+import { checkStress } from './features/stress.mjs'
+
+function speed(row, label, value, ref, limit) {
+  check([value, ref].every(n => Number.isFinite(n) && n > 0), 'invalid ' + label + ' measurement')
+  const change = 100 * (value / ref - 1)
+  if (value < ref * (1 - limit / 100)) {
+    row.status = 'FAIL'
+    row.error = [row.error, label + ' 下降 ' + (-change).toFixed(1) + '%，允许 ' + limit + '%'].filter(Boolean).join(' · ')
+  }
+  return change
+}
+
+export function compareStress(row, ref, limit) {
+  const a = row.data, b = ref?.data
+  checkStress(a)
+  checkStress(b)
+  check(a.identity.revision === b.identity.revision && row.gpu === ref.gpu, 'different stress model or GPU')
+  for (const key of ['stressLoad', 'longLoad']) {
+    const actual = a[key].plan, expected = b[key].plan
+    for (const k of ['mode', 'memory', 'precision', 'kv', 'context', 'chunk', 'concurrency', 'speculative', 'threshold', 'draft_tokens'])
+      check(actual[k] === expected[k], 'different stress plan: ' + k)
+  }
+  for (const [i, v] of a.bursts.entries()) {
+    const old = b.bursts[i]
+    check(v.tokens === old.tokens, 'different concurrent output lengths')
+    v.change = speed(row, v.peak + ' 路吞吐', v.tokens / v.ms, old.tokens / old.ms, limit)
+  }
+  for (const [i, v] of a.long.entries()) {
+    const old = b.long[i]
+    check(v.input === old.input && v.output === old.output, 'different long-context workload')
+    v.change = speed(row, v.size / 1024 + 'K 端到端输入速率', v.input / v.ms, old.input / old.ms, limit)
+  }
+}
 
 export function compare(current, base, limit) {
   check(
@@ -18,6 +51,7 @@ export function compare(current, base, limit) {
           t.engine,
           t.sm ?? (['bench', 'plan'].includes(t.kind) ? r.gpu?.sm : undefined),
           t.name,
+          t.model,
           t.simulate,
           t.freeMiB,
           t.expect,
@@ -40,6 +74,17 @@ export function compare(current, base, limit) {
     if (current.baseline) current.baseline.extendedL1 = true
   }
   check(isDeepStrictEqual(coverage(comparable), coverage(base)), 'acceptance matrix changed')
+  for (const row of current.rows.filter((x) => x.kind === 'feature')) {
+    const ref = base.rows.find((x) => x.kind === 'feature' && x.name === row.name)
+    const identity = row.data?.checks?.identity
+    check(
+      row.status === 'PASS' &&
+        identity?.revision &&
+        identity.revision === ref?.data?.checks?.identity?.revision &&
+        current.features?.catalog === base.features?.catalog,
+      'model catalog or weight revision changed ' + row.name,
+    )
+  }
   for (const t of current.rows.filter((t) => t.kind === 'paths')) {
     const ref = base.rows.find((x) => x.kind === 'paths' && x.name === t.name)
     check(t.status === 'PASS' && ref?.status === 'PASS', 'incomplete path evidence')
@@ -51,6 +96,8 @@ export function compare(current, base, limit) {
   check(benches(current).length > 0, 'no benchmarks to compare')
   for (const k of ['sm', 'name', 'driver', 'totalMiB'])
     check(current.gpu[k] === base.gpu[k], 'different GPU or driver')
+  for (const row of current.rows.filter(t => t.kind === 'stress'))
+    compareStress(row, base.rows.find(t => t.kind === 'stress' && t.model === row.model), limit)
   for (const row of benches(current)) {
     const ref = benches(base).find((r) => key(r) === key(row))
     const a = row.data,
@@ -64,15 +111,8 @@ export function compare(current, base, limit) {
     }
     const workload = (d) => d.rounds.map((r) => [r.prompt, r.cached, r.tokens, r.finish])
     check(isDeepStrictEqual(workload(a), workload(b)), 'different prompt, cache or decode lengths')
-    check(
-      [a.decode, b.decode].every((n) => Number.isFinite(n) && n > 0),
-      'invalid decode measurement',
-    )
-    const change = 100 * (a.decode / b.decode - 1)
-    row.delta = change
-    if (a.decode < b.decode * (1 - limit / 100)) {
-      row.status = 'FAIL'
-      row.error = 'Decode 下降 ' + (-change).toFixed(1) + '%，允许 ' + limit + '%'
-    }
+    row.delta = speed(row, 'Decode', a.decode, b.decode, limit)
+    if (current.selection?.mode === 'release')
+      row.prefillDelta = speed(row, '首轮输入速率', a.firstPromptRate, b.firstPromptRate, limit)
   }
 }

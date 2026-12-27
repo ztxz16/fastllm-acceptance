@@ -6,7 +6,9 @@ import { config } from './src/config.mjs'
 import { select, schedule } from './src/schedule.mjs'
 import { compare } from './src/baseline.mjs'
 import { html } from './src/report.mjs'
+import { summarize } from './src/features/matrix.mjs'
 import { perf, comparePerf } from './src/perf/run.mjs'
+import { checkPerfMatrix, microView, policy, validateReference } from './src/release.mjs'
 
 const json = async (file) => JSON.parse(await readFile(file, 'utf8'))
 async function main() {
@@ -22,6 +24,13 @@ async function main() {
       lite: { type: 'boolean' },
       single: { type: 'boolean' },
       release: { type: 'boolean' },
+      stress: { type: 'boolean' },
+      case: { type: 'string' },
+      'record-baseline': { type: 'boolean' },
+      features: { type: 'boolean' },
+      advanced: { type: 'boolean' },
+      inventory: { type: 'boolean' },
+      model: { type: 'string' },
       rebuild: { type: 'boolean' },
       'keep-work': { type: 'boolean' },
       engine: { type: 'string' },
@@ -30,15 +39,20 @@ async function main() {
     },
   })
   const usage =
-    'node run.mjs --config matrix.json [--quick [--lite] | --l1 | --perf | --release] [--engine ID] [--sm N] [--single] [--rebuild] [--keep-work] [--out NEW_DIR] [--baseline report.json --max-drop 10]'
+    'node run.mjs --config matrix.json [--inventory | --quick [--lite] | --l1 | --perf | --features | --advanced | --stress [--case concurrency|long|hybrid|combined] | --release | --record-baseline] [--model ID | --engine ID] [--sm N] [--single] [--rebuild] [--keep-work] [--out NEW_DIR] [--baseline report.json --max-drop 10]'
   if (v.help) return console.log(usage)
-  check(process.platform === 'linux', 'NVIDIA runner requires Linux')
+  check(v.inventory || process.platform === 'linux', 'NVIDIA runner requires Linux')
   check(v.config, usage)
   const cfg = config(await json(v.config))
   const selection = select(cfg, v)
   const limit = Number(v['max-drop'] ?? 10)
   check(limit >= 0 && limit < 100 && (v['max-drop'] === undefined || v.baseline), 'invalid --max-drop')
   const base = v.baseline ? await json(v.baseline) : null
+  const full = ['release', 'baseline'].includes(selection.mode)
+  if (selection.mode === 'release') {
+    validateReference(cfg, base)
+    check(base.features.catalog === await digest(cfg.features.catalog), 'model catalog changed, record a new baseline')
+  }
   const begin = Date.now()
   const out = resolve(v.out ?? 'runs/' + begin)
   await mkdir(dirname(out), { recursive: true })
@@ -51,6 +65,7 @@ async function main() {
     status: 'RUNNING',
     runtime: (await readFile(join(cfg.runtime, 'VERSION'), 'utf8')).trim(),
     selection,
+    policy: full ? policy : undefined,
     matrix: await digest(v.config),
     externalLibSM: Object.keys(cfg.libraries ?? {}),
     rows,
@@ -69,6 +84,7 @@ async function main() {
   }
   async function save() {
     report.elapsedMs = Date.now() - begin
+    if (report.features) report.features.matrix = summarize(report.features, rows)
     for (const [file, body] of [
       ['report.json', JSON.stringify(report, null, 2) + '\n'],
       ['report.html', html(report)],
@@ -79,9 +95,9 @@ async function main() {
     }
   }
   const fail = (r, e) => {
-    r.status = 'FAIL'
+    r.status = r.blocked ? 'BLOCKED' : 'FAIL'
     r.error = e.message
-    console.error('FAIL', r.engine ?? r.name, r.sm ?? r.freeMiB, e.message)
+    console.error(r.status, ...[r.model, r.name ?? r.engine].filter(Boolean), r.sm ?? r.freeMiB, e.message)
   }
   async function test(r, fn) {
     const t = Date.now()
@@ -89,7 +105,13 @@ async function main() {
       r.data = await fn()
       r.status = 'PASS'
       // Instruction and baseline checks can still reject a completed measurement.
-      console.log(r.kind === 'perf' ? 'MEASURED' : 'PASS', r.kind, r.engine ?? r.name, r.sm ?? r.freeMiB)
+      console.log(
+        r.kind === 'perf' ? 'MEASURED' : 'PASS',
+        r.kind,
+        ...(r.model ? [r.model] : []),
+        r.name ?? r.engine,
+        r.sm ?? r.freeMiB ?? '',
+      )
     } catch (e) {
       fail(r, e)
     }
@@ -98,10 +120,18 @@ async function main() {
   console.log(out)
   await persist()
   try {
-    if (v.perf) {
+    if (v.perf || full) {
       await perf(cfg, report, work, add, test, persist)
-      if (v.baseline && rows.every((r) => r.status === 'PASS')) comparePerf(report, base, limit)
-    } else {
+      if (full) {
+        report.micro = { prepareMs: report.prepareMs, gpuMs: report.gpuMs, compilation: report.compilation }
+        report.released = false
+        checkPerfMatrix(cfg, rows)
+        if (base) comparePerf(microView(report), microView(base), limit)
+        check(rows.every(t => t.status === 'PASS'), 'microbenchmark regression, skipping model loads')
+        await persist()
+      } else if (v.baseline && rows.every((r) => r.status === 'PASS')) comparePerf(report, base, limit)
+    }
+    if (!v.perf) {
       await schedule(cfg, report, out, work, add, test, persist)
       if (v.baseline) compare(report, base, limit)
     }

@@ -1,4 +1,5 @@
 import { heatmap } from './perf/view.mjs'
+import { featureView } from './features/matrix.mjs'
 
 const esc = (value) =>
   String(value)
@@ -24,6 +25,7 @@ const details = (summary, desc) => `<details><summary>${summary}</summary><pre>$
 const rowLabel = (t) =>
   [
     t.kind === 'unit' && t.engine,
+    t.model,
     t.name ?? t.engine,
     t.sm && 'SM' + t.sm,
     t.freeMiB && t.freeMiB + ' MiB',
@@ -55,6 +57,36 @@ function matrix(items, field, label, cell) {
   )
 }
 
+function stressView(row) {
+  const data = row.data
+  const rate = v => Number.isFinite(v) ? fmt(v) + '%' : '—'
+  const loads = [['长输入', data?.longLoad], ['并发', data?.stressLoad], ['组合场景', data?.combinedLoad]]
+    .filter(([, load]) => load?.loadMs)
+    .map(([name, load]) => name + '启动 ' + fmt(load.loadMs / 1000) + ' 秒')
+  const rows = [
+    ...(data?.bursts ?? []).map(b => [
+      esc(b.concurrency) + ' 路 · 严格模式 MTP',
+      '峰值 ' + esc(b.peak),
+      fmt(b.ms),
+      fmt(b.tokensPerSecond) + ' 输出',
+      rate(b.change),
+      b.delta ? '接受 ' + esc(b.delta.accepted) + ' / ' + esc(b.delta.proposed) +
+        ' · 批量回放 ' + esc(b.delta.replays) : '未确认',
+    ]),
+    ...(data?.long ?? []).map(l => [
+      esc(l.size / 1024) + 'K · 单卡严格模式',
+      esc(l.input) + ' tokens',
+      fmt(l.ms),
+      fmt(1000 * l.input / l.ms) + ' 输入',
+      rate(l.change),
+      l.retrieved ? '找回开头编号 · 图回放 ' + esc(l.graphRows ?? '—') + ' 行' : '未确认',
+    ]),
+  ]
+  return section('FastQ4 NVFP4 压力验收 · ' + badge(row.status),
+    (loads.length ? loads.join('，') + '。' : '') +
+    '吞吐按请求起止时间计算，包含预填充与返回。并发峰值来自 Hub，回放增量来自引擎。短请求使用重复数字检查串流，速度仅供同场景对照。',
+    table(['场景', '实际负载', '耗时 ms', '端到端 tok/s', '较基线', '执行证据'], rows))
+}
 function numericTable(cases) {
   const groups = [
     ['GDN 预填充', '67 行 · 卷积及历史', /^gdn-prefill$/],
@@ -101,6 +133,7 @@ function numericTable(cases) {
 export function html(r) {
   const g = r.gpu
   const perf = r.rows.filter((t) => t.kind === 'perf')
+  const stress = r.rows.find(t => t.kind === 'stress')
   const cells = perf.flatMap((t) => t.data?.cases ?? [])
   const images = r.rows.filter((t) => t.kind === 'image')
   const probes = r.rows.filter((t) => t.kind === 'probe')
@@ -115,16 +148,32 @@ export function html(r) {
   const mode =
     {
       quick: r.selection?.l1 ? 'L1 算子快检' : 'L0 基础快检',
+      features: '逐模型功能验收',
+      advanced: 'P2 高级功能验收 · 原生 CLI',
+      inventory: '能力清单 · 未启动模型',
       focused: '定向检查',
       release: '发版矩阵',
+      baseline: '建立性能基线 · 不作发版放行',
+      stress: r.selection?.case
+        ? 'FastQ4 定向复测 · ' + ({ long: '长上下文', hybrid: '16 GiB 混推', concurrency: '高并发', combined: '32 路与 34K 上下文' }[r.selection.case] ?? '')
+        : 'FastQ4 并发、长上下文与受限显存',
       perf: '算子微基准与融合检查',
       windows: 'Windows 安装检查',
       matrix: '完整配置',
     }[r.selection?.mode] ?? '验收矩阵'
   const ratio = (x, y) => (y > 0 ? esc(x) + ' / ' + esc(y) : '未触发')
-  const failed = r.rows.filter((t) => t.status === 'FAIL')
+  const failed = r.rows.filter((t) => ['FAIL', 'BLOCKED'].includes(t.status))
   const errors = [...r.errors, ...failed.map((t) => [rowLabel(t), t.error].join(' · '))]
-  const counters = perf.length
+  const models = r.rows.filter((t) => t.kind === 'feature')
+  const advanced = r.rows.filter((t) => t.kind === 'advanced')
+  const current = advanced.filter(
+    (t) => !r.features?.matrix?.some((x) => x.id === t.model && x.sm === t.sm && x.evidence === 'stale'),
+  )
+  const graphs = current.flatMap((t) => [t.data?.auto?.graph, t.data?.fixed?.graph]).filter(Boolean)
+  const reviews = current.filter(
+    (t) => t.data?.comparison?.equal === false || t.data?.control?.equal === false,
+  )
+  const counters = perf.length && r.selection?.mode === 'perf'
     ? [
         ['引擎与 SM 组合通过', ratio(perf.filter(yes).length, perf.length)],
         [
@@ -165,14 +214,59 @@ export function html(r) {
             ? ['算子与策略', ratio(units.filter(yes).length, units.length)]
             : [
                 '实卡生成场景通过',
-                pressure.filter((t) => t.kind === 'bench' && yes(t)).length + paths.filter(yes).length,
+                pressure.filter((t) => t.kind === 'bench' && yes(t)).length +
+                  paths.filter(yes).length +
+                  models.filter(yes).length,
               ],
         ]
-  const state = { PASS: '本次矩阵通过', FAIL: '验收未通过', RUNNING: '验收进行中' }[r.status]
+  const inventory = r.selection?.mode === 'inventory'
+  const metrics =
+    r.selection?.mode === 'stress'
+      ? [
+          ['并发峰值', stress?.data?.bursts?.map(x => x.peak).join(' / ') || '—'],
+          ['实际输入 tokens', stress?.data?.long?.map(x => x.input).join(' / ') || '—'],
+          ['混推', pressure.find(t => t.expect === 'hybrid')?.status ?? '—'],
+          ['失败', failed.length],
+        ]
+      : r.features && inventory
+      ? [
+          ['目录主模型', r.features.models.length],
+          ['声明核对通过', ratio(r.rows.filter(yes).length, r.rows.length)],
+          ['模型与 SM 组合', r.features.matrix?.length ?? '—'],
+          ['待补充配置', r.features.models.filter((m) => m.blocked).length],
+        ]
+      : r.features && r.selection?.mode === 'features'
+        ? [
+            ['目录主模型', r.features.models.length],
+            ['本次实测通过', ratio(models.filter(yes).length, models.length)],
+            ['环境阻塞', models.filter((t) => t.status === 'BLOCKED').length],
+            ['失败', models.filter((t) => t.status === 'FAIL').length],
+          ]
+        : r.selection?.mode === 'advanced'
+          ? [
+              ['路径场景通过', ratio(current.filter(yes).length, advanced.length)],
+              ['环境阻塞', advanced.filter((t) => t.status === 'BLOCKED').length],
+              [
+                '验证整图回放',
+                ratio(
+                  graphs.reduce((n, g) => n + g.replays, 0),
+                  graphs.reduce((n, g) => n + g.eligible, 0),
+                ),
+              ],
+              ['输出需复核', reviews.length],
+            ]
+          : counters
+  const state =
+    inventory && r.status === 'PASS'
+      ? '已核对声明，未实测'
+      : r.status === 'PASS' && reviews.length
+        ? '路径通过，输出待复核'
+        : { PASS: '本次矩阵通过', FAIL: '验收未通过', RUNNING: '验收进行中' }[r.status]
   const external = r.externalLibSM ?? []
   const extra = external.length ? 'SM' + external.map(esc).join('、SM') + ' 的构建树配置了外部库路径。' : ''
   const summary = [
     mode,
+    r.micro ? '算子阶段 ' + ((r.micro.prepareMs + (r.micro.gpuMs ?? 0) + (r.sassMs ?? 0)) / 1000).toFixed(1) + ' 秒' : '',
     r.rows.filter(yes).length + ' / ' + r.rows.length + ' 项通过',
     r.catalog?.rehearsal ? '本地演练包，禁止发布' : '',
     r.devices?.length ? r.devices.length + ' 张 GPU' : '',
@@ -186,7 +280,7 @@ export function html(r) {
     r.gpuMs ? '实卡 ' + (r.gpuMs / 1000).toFixed(2) + ' 秒' : '',
     r.sassMs ? '指令核对 ' + (r.sassMs / 1000).toFixed(2) + ' 秒' : '',
     r.probeMs ? 'CUDA 探针 ' + (r.probeMs / 1000).toFixed(2) + ' 秒' : '',
-    r.selection?.omittedModels ? '未执行 ' + r.selection.omittedModels + ' 个模型场景' : '',
+    r.selection?.omittedModels ? '未执行 ' + r.selection.omittedModels + ' 个压力或路径场景' : '',
     r.catalog ? '签名清单 ' + r.catalog.channel + ' #' + r.catalog.sequence : '',
   ]
     .filter(Boolean)
@@ -216,12 +310,14 @@ p,footer,.sub{color:var(--muted);font-size:13px}
 .proxy{background:#e4effe;color:#214f91}
 .cli,.RUNNING{background:#fff1d4;color:#8c4c05}
 .FAIL{background:#ffe9e9;color:#9b2929}
+.reason{white-space:normal;overflow-wrap:anywhere;padding:6px 0}
 .scroll{overflow-x:auto;margin-top:15px}
 table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left;font-size:13px}
 td,th{border-bottom:1px solid #e8eced;padding:12px 9px}
 th{background:#f3f6f7;font-size:12px;color:#4f6474;font-weight:600}
 tr:last-child td{border:0}
 td:first-child{font-weight:650}
+@media screen and (min-width:600px){.features td:first-child,.features th:first-child{position:sticky;left:0;box-shadow:1px 0 #e8eced}.features td:first-child{background:white}}
 td .sub{display:block;font-size:12px;margin-top:2px}
 summary{cursor:pointer;padding:7px 0;color:#214f76}
 details{border-top:1px solid var(--line)}
@@ -232,11 +328,13 @@ footer{padding:0 5px}
 @media print{main{padding:0}section{break-inside:avoid}header{print-color-adjust:exact}.scroll{overflow:visible}td,th{padding:5px 3px;font-size:10px}}
 </style></head><body><main>
 <header><div><b>FASTLLM &nbsp; / &nbsp; ${windows.length ? 'WINDOWS' : 'NVIDIA'}</b>${badge(r.status, state)}</div>
-<h1>${perf.length ? '跨架构算子实测' : windows.length ? 'Windows 安装验收' : '推理引擎验收报告'}</h1><p>${esc(g ? g.name + ' · SM' + g.sm + ' · 驱动 ' + g.driver : '无实卡记录')} · ${windows.length ? '' : 'Runtime '}${esc(r.runtime)} · ${fmt(r.elapsedMs / 1000)} 秒</p>
-<div class="metrics">${join(counters.map(([label, value]) => `<span>${label}<strong>${value}</strong></span>`))}</div></header>
+<h1>${r.selection?.mode === 'perf' ? '跨架构算子实测' : windows.length ? 'Windows 安装验收' : '推理引擎验收报告'}</h1><p>${esc(g ? g.name + ' · SM' + g.sm + ' · 驱动 ' + g.driver : '无实卡记录')} · ${windows.length ? '' : 'Runtime '}${esc(r.runtime)} · ${fmt(r.elapsedMs / 1000)} 秒</p>
+<div class="metrics">${join(metrics.map(([label, value]) => `<span>${label}<strong>${value}</strong></span>`))}</div></header>
 <aside><b>${esc(summary)}</b></aside>
-<aside>${g ? '实卡证据仅覆盖 SM' + esc(g.sm) + '。其他架构的性能、精度和显存极限仍需对应硬件确认。' : '本页没有真卡推理证据。'}${extra}${r.baseline ? (perf.length ? '延迟增幅阈值为 ' : 'Decode 降幅阈值为 ') + esc(r.baseline.limit) + '%。' : '未提供性能基线，本次不判定速度回退。'}</aside>
+<aside>${g ? '实卡证据仅覆盖 SM' + esc(g.sm) + '。其他架构的性能、精度和显存极限仍需对应硬件确认。' : '本页没有真卡推理证据。'}${extra}${r.baseline ? (r.policy ? '算子延迟增幅及吞吐降幅阈值为 ' : perf.length ? '延迟增幅阈值为 ' : 'Decode 降幅阈值为 ') + esc(r.baseline.limit) + '%。' : '未提供性能基线，本次不判定速度回退。'}</aside>
 ${errors.length ? section('需处理的异常', '检查失败或证据不全时，验收程序返回非零退出码。', join(errors.map((e) => `<pre>${esc(e)}</pre>`))) : ''}
+${stress ? stressView(stress) : ''}
+${r.features && r.selection?.mode !== 'stress' ? '<div class="features">' + featureView(r, { section, table, badge, esc }) + '</div>' : ''}
 ${perf.length ? heatmap(perf, g, { esc, engine, section, table }) : ''}
 ${numeric ? numericTable(numeric) : ''}
 ${
@@ -290,6 +388,7 @@ ${
             '分组 IQ3',
             '前缀命中',
             'KV 借 / 还',
+            'Muse 候选数 × 轮数',
             '序列',
             '结果',
           ],
@@ -310,6 +409,13 @@ ${
               d?.kv?.borrow_bytes || d?.kv?.return_bytes
                 ? esc(d.kv.borrow_bytes) + ' / ' + esc(d.kv.return_bytes) + ' B'
                 : '未触发',
+              d?.adaptive
+                ? esc(
+                    Object.entries(d.adaptive.candidates)
+                      .map(([k, n]) => k + '×' + n)
+                      .join(' · '),
+                  )
+                : '—',
               t.data?.golden ? '摘要一致' : t.data?.tokenDigest ? '已采集' : '—',
               badge(t.status),
             ]
@@ -372,12 +478,13 @@ ${
             return [
               engine(t.engine),
               fmt(t.freeMiB / 1024) + ' GiB / ' + (d ? esc(d.budgetMiB) + ' MiB' : '—'),
-              d ? modes[d.mode] : '—',
+              d ? modes[d.mode] + (d.placement ? ' · ' + esc(d.placement.device) : '') : '—',
               d?.loadMs ? fmt(d.loadMs / 1000) + ' s' : '—',
               fmt(d?.firstPromptRate),
               d?.ttft ? fmt(d.ttft) + ' ms' : '—',
               fmt(d?.decode),
-              t.delta == null ? '—' : fmt(t.delta) + '%',
+              t.delta == null ? '—' : 'Decode ' + fmt(t.delta) + '%' +
+                (t.prefillDelta == null ? '' : ' · 输入 ' + fmt(t.prefillDelta) + '%'),
               badge(t.status, yes(t) ? (t.kind === 'bench' ? '4 轮 + 答案' : '仅规划') : t.status),
             ]
           }),

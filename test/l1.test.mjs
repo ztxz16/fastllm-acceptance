@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, rm, access } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { config } from '../src/config.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fresh } from '../src/l1/build.mjs'
@@ -18,6 +20,7 @@ const sample = () => ({
   pressure: [],
   paths: [{ id: 'fastq4' }],
   packages: { upgrade: 'fastq4' },
+  features: { catalog: 'models.json', sources: '..', peer: 3 },
   gpu: 1,
   workers: [3],
   compute: [75, 120],
@@ -35,8 +38,9 @@ test('quick, focused and release modes select the intended evidence', () => {
     single.engines.map((t) => t.id),
     ['fastmuse'],
   )
-  const all = sample()
-  assert.equal(select(all, { release: true }).l1, true)
+  const all = config(JSON.parse(readFileSync(new URL('../release.example.json', import.meta.url))))
+  all.workers = [3]
+  assert.equal(select(all, { release: true, baseline: 'previous.json' }).l1, true)
   assert.deepEqual(all.workers, [3])
   for (const v of [{ lite: true }, { lite: true, quick: true, l1: true }, { l1: true, release: true }])
     assert.throws(() => select(sample(), v))
