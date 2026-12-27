@@ -59,11 +59,8 @@ export async function perf(cfg, report, work, add, test, persist) {
   report.devices = [gpu.index]
   report.workload = workload
   report.compilation = { hits: 0, total: 0, warnings: [] }
-  const supported = cfg.engines.filter((e) => {
-    if (e.id !== 'fasthy4flash') return true
-    report.compilation.warnings.push('FastHY4Flash 尚未配置独立性能基线，本轮不计入微基准。')
-    return false
-  })
+  const supported = cfg.engines
+  for (const e of supported) check(suites(e.id).length, 'missing microbenchmark suite for ' + e.id)
   check(supported.length, 'no microbenchmark suite for the selected engine')
   const rows = supported.flatMap((e) =>
     e.targets.map((sm) => ({

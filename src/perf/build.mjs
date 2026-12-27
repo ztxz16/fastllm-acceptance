@@ -16,12 +16,15 @@ const q4 = [
   'models/qwen4-gdn',
   'moe/moe-fp8',
 ]
-const targets = { fastnano: 'fastnano_micro', fastmuse: 'test_gglinear', fastdsv41: 'grouped_test' }
+const targets = {
+  fastnano: 'fastnano_micro', fastmuse: 'test_gglinear', fastdsv41: 'grouped_test', fasthy4flash: 'grouped_test',
+}
 const units = {
   fastq4: q4.map((s) => 'src/devices/cuda/' + s + '.cu'),
   fastnano: ['src/attention.cu', 'src/grouped.cu'],
   fastmuse: ['src/gglinear.cu'],
   fastdsv41: [],
+  fasthy4flash: [],
 }
 const safe = /^[-\w+/:.,=]+$/
 export function recipe(db, path, sm, physical, sharedFixture = false) {
@@ -33,6 +36,12 @@ export function recipe(db, path, sm, physical, sharedFixture = false) {
   check(i >= 0 && words.includes('-c') && words.includes(path), 'invalid compile recipe')
   const obj = words.splice(i, 2)[1]
   let args = words.filter((s) => s !== path && s !== '-c')
+  // CMake emits a separate forward-compatible PTX image alongside Hy4's SM120f cubin.
+  if (path.endsWith('/tests/kernels.cu') && sm === 120 && physical === 120) {
+    args = args.filter((s) => s !== '"--generate-code=arch=compute_120,code=[compute_120]"')
+    args = args.map((s) => s === '"--generate-code=arch=compute_120,code=[compute_120,sm_120]"'
+      ? '--generate-code=arch=compute_120,code=sm_120' : s)
+  }
   check(
     [cc, obj, ...args].every((s) => safe.test(s)),
     'unsupported quoting in ' + path,
@@ -143,6 +152,7 @@ async function linkFixture(ctx) {
         x !== target &&
         x !== '-o' &&
         x !== main.obj &&
+        !(t.engine === 'fasthy4flash' && x.startsWith('CMakeFiles/grouped_test.dir/tests/')) &&
         !x.endsWith('/dsv41_grouped.cu.o'),
     )
     .map((x) => x.replaceAll('"', ''))

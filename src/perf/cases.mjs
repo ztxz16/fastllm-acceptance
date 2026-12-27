@@ -109,6 +109,12 @@ for (const n of [4, 8, 16])
       : rule('分组 SIMT', 3, ['GateReuse', 'DownReuse']),
   )
 
+for (const n of [1, 8])
+  add('fasthy4flash', 'residual-' + n, '混元 · 残差与 iHC · ' + n + ' 行', () =>
+    rule('归一化、残差与 iHC 投影', 3, ['residualDot']))
+add('fasthy4flash', 'ihc-37', '混元 · iHC · 37 行', () => rule('分块投影与尾行', 3, ['hyperDotTile']))
+add('fasthy4flash', 'router-8', '混元 · 路由 · 8 行', () => rule('偏置与专家选择', 3, ['topRoutes']))
+
 export const suites = (engine) => cases.filter((t) => t.engine === engine)
 export const workload = 'cuda-graph-v1'
 function percentile(samples, q) {

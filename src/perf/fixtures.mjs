@@ -9,7 +9,7 @@ function patch(text, start, end, body) {
   return text.slice(0, i) + body + '\n' + text.slice(j)
 }
 export async function fixture(t) {
-  const path = { fastnano: 'tests/micro.cu', fastdsv41: 'tests/grouped.cu', fastmuse: 'tests/gglinear.cpp' }[
+  const path = { fasthy4flash: 'tests/kernels.cu', fastnano: 'tests/micro.cu', fastdsv41: 'tests/grouped.cu', fastmuse: 'tests/gglinear.cpp' }[
     t.engine
   ]
   const part = (name) => readFile(new URL(name + '.inc', import.meta.url), 'utf8')
@@ -32,6 +32,8 @@ export async function fixture(t) {
       null,
       'int main(){ cudaStream_t s; check(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking)); attention(s); experts(s); check(cudaStreamDestroy(s)); std::puts("QA_DONE"); }',
     )
+  } else if (t.engine === 'fasthy4flash') {
+    code = patch(code, 'int main(int argc, char **argv)', null, await part('hy4'))
   } else if (t.engine === 'fastmuse') {
     code = patch(code, 'bool checkEmbedding()', null, '}\n' + (await part('muse')))
   } else {

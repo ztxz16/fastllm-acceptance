@@ -64,12 +64,17 @@ for (const m of initial.models.filter((m) => m.supported && m.status === 'instal
     assert.equal(p.plans[0]?.kv, 'bf16')
     assert.equal(p.plans[0]?.precision, 'fp8')
     assert.equal(p.devices.length, 1)
+    if (p.description.kv.includes('fp8')) {
+      const compact = await preview(id, { kv: 'fp8', context: 16384, concurrency: 2, prefix_cache: 'on' })
+      assert.equal(compact.plans[0]?.kv, 'fp8')
+      assert.ok(compact.plans[0].estimate_mib.kv < p.plans[0].estimate_mib.kv)
+    } else await assert.rejects(preview(id, { kv: 'fp8' }))
     for (const options of [
       { parallel: 'tp' },
       { threshold: '0.2' },
       { context: p.max_context + 1 },
       { speculative: 'mtp' },
-      { kv: 'fp8' },
+      { kv: 'fp16' },
       { concurrency: 65 },
       { draft_tokens: 8 },
     ])
