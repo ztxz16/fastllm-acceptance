@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { check, start } from './process.mjs'
 import { libraryEnv } from './images.mjs'
 import { verifiedEngine } from './hub.mjs'
+import { prepareEngram } from './features/engram.mjs'
 
 function count(group, field) {
   const v = group?.[field]
@@ -103,7 +104,21 @@ export function sequence(stdout, tokens, prefix) {
   if (prefix) check(reference === ids.slice(tokens).join(' '), 'cold and cached token IDs diverged')
   return createHash('sha256').update(reference).digest('hex')
 }
-export async function pathCase(cfg, item, gpu, env, artifact) {
+export function adaptiveDraft(stderr) {
+  const match = stderr.match(/^adaptive_draft replays=(\d+)\/(\d+) candidates(.*)$/m)
+  if (!match) return undefined
+  const candidates = {}
+  let total = 0
+  for (const pair of match[3].trim().split(/\s+/)) {
+    const counts = /^(0|3|7)=(\d+)$/.exec(pair)
+    check(counts && !(counts[1] in candidates) && +counts[2] > 0, 'invalid Muse draft bin')
+    candidates[counts[1]] = +counts[2]
+    total += +counts[2]
+  }
+  check(total > 0 && total === +match[2] && +match[1] <= total, 'inconsistent Muse draft evidence')
+  return { replays: +match[1], rounds: total, candidates, switched: Object.keys(candidates).length > 1 }
+}
+export async function pathCase(cfg, item, gpu, env, artifact, work) {
   const { id, model, draft, precision, tokenizer, mtpFile, rules, tokens = 16 } = item
   const { exe, manifest } = await verifiedEngine(cfg, id, gpu.sm, artifact)
   const prefix = rules.includes('prefix')
@@ -131,6 +146,10 @@ export async function pathCase(cfg, item, gpu, env, artifact) {
     args[args.indexOf('--tokens') + 1] = String(tokens)
     args.push('--context', '2048', '--draft', draft, '--lookahead', 'auto:7')
   } else if (id === 'fastnano') args.push('--mtp', '3', '--draft-min-p', 'auto')
+  if (id === 'fastdsv41' && !model.endsWith('.gguf')) {
+    const meta = await prepareEngram(model, cfg.features?.catalog, work)
+    if (meta.HOME) env = { ...env, HOME: meta.HOME }
+  }
   const job = start(exe, [model, ...args], {
     env: { ...env, ...libraryEnv(cfg, gpu.sm) },
     timeout: (item.timeoutSeconds ?? 240) * 1000,
@@ -144,6 +163,7 @@ export async function pathCase(cfg, item, gpu, env, artifact) {
   let observed
   try {
     observed = counters(stderr, rules)
+    if (id === 'fastmuse') observed.adaptive = adaptiveDraft(stderr)
   } catch (e) {
     throw new Error(e.message + ' ' + proof)
   }

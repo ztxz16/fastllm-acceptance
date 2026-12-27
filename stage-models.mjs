@@ -68,6 +68,7 @@ async function main() {
     check(e?.model, 'missing configured model ' + id)
     refs.push([e, 'model'])
     if (e.fp8) refs.push([e, 'fp8'])
+    if (e.draft) refs.push([e, 'draft'])
     for (const t of cfg.paths.filter((t) => t.id === id))
       for (const k of ['model', 'draft', 'tokenizer', 'mtpFile']) if (t[k]) refs.push([t, k])
   }

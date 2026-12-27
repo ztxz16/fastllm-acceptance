@@ -37,7 +37,7 @@ export function trapSignals() {
 export function start(
   file,
   args,
-  { env = {}, timeout = 120000, cwd, clean = false, outputLimit = 1024 * 1024, input } = {},
+  { env = {}, timeout = 120000, cwd, clean = false, outputLimit = 1024 * 1024, stderrLimit = 16384, input } = {},
 ) {
   signal.throwIfAborted()
   const inherited = Object.fromEntries(
@@ -57,7 +57,7 @@ export function start(
     stdout = (stdout + chunk).slice(-outputLimit)
   })
   child.stderr.on('data', (chunk) => {
-    stderr = (stderr + chunk).slice(-16384)
+    stderr = (stderr + chunk).slice(-stderrLimit)
   })
   child.stdin.on('error', () => {}) // EPIPE when a short-lived helper has already exited.
   if (input !== undefined) child.stdin.end(input)
@@ -88,6 +88,7 @@ export function start(
     return stdout
   }
   return {
+    pid: child.pid,
     wait,
     diagnostics: () => stderr,
     async ready(re) {

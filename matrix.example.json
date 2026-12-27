@@ -3,6 +3,7 @@
   "runtime": "../fastllm-runtime",
   "images": "../images",
   "hub": "../bin/fastllm-hub",
+  "features": { "catalog": "../fastllm-hub/src/studio/models.json", "sources": "..", "peer": 1 },
   "gpu": 0,
   "jobs": 4,
   "engines": [
@@ -20,7 +21,8 @@
     {
       "id": "fastmuse",
       "targets": [75, 80, 86, 89, 120],
-      "model": "/models/muse"
+      "model": "/models/muse",
+      "draft": "/models/muse-dflash2"
     },
     {
       "id": "fastdsv41",

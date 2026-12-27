@@ -36,6 +36,7 @@ export function config(raw) {
     'paths',
     'packages',
     'workers',
+    'features',
   ])
   check(c.schema === 1, 'expected matrix schema 1')
   c.runtime = path(c.runtime)
@@ -58,10 +59,24 @@ export function config(raw) {
   if (c.gpu !== undefined || c.compute.length || c.pressure.length || c.paths.length)
     check(Number.isInteger(c.gpu) && c.gpu >= 0, 'explicit GPU index required')
   if (c.engines.length) c.images = path(c.images)
-  if (c.pressure.length || c.packages) c.hub = path(c.hub)
+  if (c.features) {
+    keys(c.features, ['catalog', 'sources', 'peer'])
+    if (c.features.peer !== undefined)
+      check(
+        Number.isInteger(c.features.peer) && c.features.peer >= 0 && c.features.peer !== c.gpu,
+        'invalid TP peer',
+      )
+    c.features.catalog = path(c.features.catalog)
+    c.features.sources = path(c.features.sources)
+  }
+  if (c.pressure.length || c.packages || c.features) c.hub = path(c.hub)
   const ids = new Set()
   for (const e of c.engines) {
-    keys(e, ['id', 'targets', 'model', 'fp8', 'build'])
+    keys(e, ['id', 'targets', 'model', 'fp8', 'build', 'draft'])
+    if (e.draft !== undefined) {
+      check(e.id === 'fastmuse', 'advanced draft directory is for FastMuse')
+      e.draft = path(e.draft)
+    }
     check(
       /^[a-z][a-z0-9_-]*$/.test(e.id) && typeof e.id === 'string' && !ids.has(e.id),
       'invalid or duplicate engine',

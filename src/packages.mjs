@@ -43,6 +43,7 @@ export async function openCatalog(cfg, root) {
   const prior = previous ? await open(previous, 1) : null
   if (prior) check(prior.cat.sequence < current.cat.sequence, 'previous catalog must have a lower sequence')
   const deps = new Map()
+  const verified = new Map()
   const stage = async (p) => {
     const dir = join(root, 'stage-' + p.id)
     await exec(cfg.hub, ['stage', ...current.args, p.id, folder, dir], clean)
@@ -86,6 +87,7 @@ export async function openCatalog(cfg, root) {
     }
     const d = JSON.parse(await exec(program, ['--describe-json'], opts))
     check(d.engine === id && d.schema === 1 && d.sm === sm, 'staged engine description mismatch')
+    verified.set(artifact, { ...artifact, program })
     return {
       id: p.id,
       version: p.version,
@@ -95,7 +97,7 @@ export async function openCatalog(cfg, root) {
       exe: artifact.exe,
     }
   }
-  return { current, prior, inspect }
+  return { current, prior, inspect, verified }
 }
 
 // Use only the Hub updater's public CLI in a fresh home. Both versions must be
