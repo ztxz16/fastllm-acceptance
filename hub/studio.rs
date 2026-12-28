@@ -111,10 +111,9 @@ fn invalid_operations_leave_the_runtime_idle() {
         .filter(|m| m["supported"] == false)
     {
         let check = rpc(&mut s, "model.preflight", json!({"id":m["id"]}));
-        assert!(check["result"]["warning"]
-            .as_str()
-            .unwrap()
-            .contains(m["engine"].as_str().unwrap()));
+        let warning = check["result"]["warning"].as_str().unwrap();
+        assert!(warning.contains("未安装") && warning.contains("更新中心"));
+        assert!(!warning.contains(m["engine"].as_str().unwrap()));
     }
     for (method, params) in [
         ("model.preflight", json!({"id":"unknown"})),

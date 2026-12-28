@@ -261,6 +261,7 @@ fn joint_download_pins_storage_shares_draft_and_restarts() {
     let mut s = setup();
     let root = s.register_storage(&disk.0).unwrap();
     assert!(s.register_storage(&disk.0).is_err());
+    s.call("storage.default", json!({"id":root})).unwrap();
     let rev = s.models[0].revision.clone();
     let plan =
         |id: &str, d: &str| json!({"id":id,"revision":rev,"storage":root,"draft_revision":d});
@@ -448,7 +449,7 @@ fn scan_import_and_detach_never_modify_existing_weights() {
     assert!(s
         .call("storage.scan", json!({"id":"../../anywhere"}))
         .is_err());
-    s.call("storage.default", json!({"id":root_id})).unwrap();
+    assert!(s.call("storage.scan", json!({"id":"default"})).is_err());
     s.call("storage.scan", json!({"id":root_id})).unwrap();
     let mut result = Value::Null;
     for _ in 0..100 {
@@ -463,6 +464,10 @@ fn scan_import_and_detach_never_modify_existing_weights() {
     assert!(s.call("storage.import", json!({"id":"unknown"})).is_err());
     s.call("storage.import", json!({"id":key})).unwrap();
     assert_eq!(entry(&s, "fastmuse")["imported"], true);
+    assert!(entry(&s, "fastmuse")["storage"].is_null());
+    assert!(s.set_library(&path).is_err());
+    assert!(s.call("storage.default", json!({"id":root_id})).is_err());
+    s.call("storage.remove", json!({"id":root_id})).unwrap();
     assert!(s.models[0].remove(&s.dir, false).is_err());
     assert!(s
         .manage_download("model.download", json!({"id":"fastmuse"}))
@@ -475,4 +480,45 @@ fn scan_import_and_detach_never_modify_existing_weights() {
     s.call("storage.detach", json!({"id":"fastmuse"})).unwrap();
     assert_eq!(entry(&s, "fastmuse")["local"], false);
     assert_eq!(fs::read(path.join("a.safetensors")).unwrap(), b"data");
+    assert!(s.inspect_import(&root.0).is_err());
+    let picked = s.inspect_import(&path).unwrap();
+    assert_eq!(picked["conflict"], false);
+    s.call("storage.import", json!({"id":picked["key"]}))
+        .unwrap();
+    assert_eq!(s.state()["locations"].as_array().unwrap().len(), 1);
+    assert_eq!(entry(&s, "fastmuse")["imported"], true);
+    assert_eq!(fs::read(path.join("a.safetensors")).unwrap(), b"data");
+}
+
+#[test]
+fn changing_library_preserves_jobs_and_rejects_stale_destinations() {
+    let tmp = Sandbox::new();
+    let disk = Sandbox::new();
+    let mut s = tmp.studio();
+    stage(&s.models[0], &s.dir);
+    s.manage_download("model.download", json!({"id":"one"}))
+        .unwrap();
+    let state = s.set_library(&disk.0).unwrap();
+    assert_eq!(state["locations"].as_array().unwrap().len(), 2);
+    assert_eq!(entry(&s, "one")["storage"], "default");
+    let library = entry(&s, "two")["storage"].clone();
+    assert_ne!(library, "default");
+    assert!(s.call("storage.scan", json!({"id":library})).is_err());
+    assert!(s
+        .manage_download(
+            "model.install",
+            json!({
+                "id":"two", "revision":s.models[1].revision, "storage":"default"
+            })
+        )
+        .is_err());
+    stage(&s.models[1], &disk.0);
+    s.manage_download("model.download", json!({"id":"two"}))
+        .unwrap();
+    s.enable_downloads();
+    wait(&mut s);
+    assert!(s.models[0].installed(&tmp.0.join("one")));
+    assert!(s.models[1].installed(&disk.0.join("two")));
+    assert!(!tmp.0.join("two").exists());
+    assert!(!disk.0.join("one").exists());
 }

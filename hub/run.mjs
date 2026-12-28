@@ -31,6 +31,7 @@ if (name === 'rust') {
       'Cargo.toml',
       'src',
       'vendor/fastllm-bench/builtin.rs',
+      'vendor/fastplugin',
       'examples',
       'spec',
       'desktop/Cargo.toml',
