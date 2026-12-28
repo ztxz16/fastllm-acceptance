@@ -7,6 +7,24 @@ import { inspectReport, hyPlans } from '../src/images.mjs'
 import { measure, verifyPlan } from '../src/hub.mjs'
 import { compare } from '../src/baseline.mjs'
 import { html } from '../src/report.mjs'
+import { schedule } from '../src/schedule.mjs'
+
+test('quick mode schedules image checks without loading the feature catalog', async () => {
+  const report = { selection: { mode: 'quick' }, rows: [] }
+  const cfg = {
+    engines: [{ id: 'fastq4', targets: [120] }],
+    compute: [], paths: [], pressure: [], jobs: 1,
+  }
+  const add = (kind, data) => {
+    const row = { kind, ...data }
+    report.rows.push(row)
+    return row
+  }
+  const checks = []
+  await schedule(cfg, report, '.', '.', add, async (row) => checks.push(row.kind), async () => {})
+  assert.deepEqual(checks, ['image'])
+  assert.equal(report.rows[0].engine, 'fastq4')
+})
 
 test('Hy4.1 requires hybrid DFly evidence and specific rejection reasons', async () => {
   const simulate = async (r) => {

@@ -197,7 +197,7 @@ export async function schedule(cfg, report, out, work, add, test, persist) {
     (runModels || ['inventory', 'advanced', 'stress'].includes(report.selection.mode)) && (await inventory(cfg))
   if (catalog) report.features = catalog.view
   if (full) requireCatalog(catalog.view)
-  const reference = catalog?.items.find((x) => x.item.id === 'fastq4')
+  const reference = catalog && catalog.items.find((x) => x.item.id === 'fastq4')
   if (report.selection.mode === 'stress') {
     const [gpu] = await cards(cfg, 1, report)
     const { index, sm } = gpu
