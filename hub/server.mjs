@@ -140,6 +140,12 @@ test(
       '16G',
     )
     assert.deepEqual((await b('preset.list')).presets, [preset])
+    const parsed = await a('launch.parse', { id: preset.id, text: '--profile agent --context=64K --gpu-memory 16G' })
+    assert.deepEqual(parsed, preset.options)
+    const edited = { ...preset, name: 'renamed', options: { ...parsed, concurrency: 2 } }
+    await a('preset.save', { ...edited, previous: preset.name })
+    assert.deepEqual((await b('preset.list')).presets, [edited])
+    await b('preset.save', { ...preset, previous: edited.name })
     await a('preset.save', { ...preset, options: { concurrency: 2 }, replace: true })
     assert.deepEqual(cli('preset', 'list')['presets'][0].options, { concurrency: 2 })
     cli('preset', 'delete', 'my-agent', 'qwen4')
@@ -162,16 +168,24 @@ test(
     assert.deepEqual(agents.history, [])
     const studio = await b('studio.state')
     assert.equal(studio.engine.status, 'idle')
+    const catalog = (await b('model.catalog')).items
+    const targets = catalog.filter((m) => m.category === 'text' && !m.draft && !m.download_only)
+    assert.deepEqual(studio.models.map((m) => [m.id, m.quant]), targets.map((m) => [m.id, m.quant]))
+    const engines = { qwen4: 'fastq4', muse_glimmer: 'fastmuse', nemo_nano: 'fastnano',
+      deepseek_v41: 'fastdsv41', hy_v4_flash: 'fasthy4flash' }
+    for (const m of studio.models) {
+      assert.ok(engines[m.family], m.id)
+      assert.equal(m.engine, engines[m.family], m.id)
+    }
+    const byId = (id) => studio.models.find((m) => m.id === id)
     assert.deepEqual(
-      studio.models.map((m) => m.quant),
+      ['fastq4', 'fastq4-fp8', 'muse-1.5-fp8', 'fastnano', 'fastdsv41', 'fasthy4flash'].map((id) => byId(id).quant),
       ['NVFP4', 'FP8', 'FP8 Block', 'MXFP4 / FP8', 'FP4 / FP8', 'INT4'],
     )
-    assert.deepEqual(
-      studio.models.map((m) => m.engine),
-      ['fastq4', 'fastq4', 'fastmuse', 'fastnano', 'fastdsv41', 'fasthy4flash'],
-    )
-    assert.equal(studio.models[2].family, 'muse_glimmer')
-    const hy = studio.models.find((m) => m.family === 'hy_v4_flash')
+    assert.equal(byId('muse-1.5-fp8').family, 'muse_glimmer')
+    assert.ok(catalog.filter((m) => m.engine === 'fastmuse').every((m) => m.id.startsWith('muse-1.5-')))
+    assert.equal(byId('muse-1.5-ista-iq3_s').draft_id, 'muse-1.5-draft-ista-q4_k')
+    const hy = byId('fasthy4flash')
     assert.equal(hy.repo, 'Tencent-Hunyuan/Hy4.1-flash-INT4')
     assert.ok(hello.capabilities.includes('node.doctor'))
     const hyPreset = cli(
@@ -187,7 +201,7 @@ test(
     assert.equal(hyPreset.presets[0].id, hy.id)
     cli('preset', 'delete', 'hy-dfly', 'hy4flash')
     const muse = cli('preset', 'save', 'muse-chat', 'muse', '--engine', 'fastmuse', '--context', '16K')
-    assert.equal(muse.presets[0].id, 'fastmuse')
+    assert.equal(muse.presets[0].id, 'muse-1.5-fp8')
     cli('preset', 'delete', 'muse-chat', 'muse-glimmer')
     assert.ok(hello.capabilities.includes('metrics.recent'))
     assert.ok(Array.isArray((await a('metrics.recent')).samples))

@@ -8,6 +8,20 @@ const json = (p) => JSON.parse(readFileSync(fromHub(p), 'utf8'))
 const ajv = new Ajv()
 const catalog = ajv.compile(json('spec/catalog.v1.schema.json'))
 const request = ajv.compile(json('spec/request.v1.schema.json'))
+const { launchFlags, nextTitle } = await import(fromHub('ui/launchResources.ts'))
+
+test('launch entries use the model name and preserve manual resource and sampling overrides', () => {
+  const name = 'Qwen4 35B A3B · NVFP4'
+  assert.equal(nextTitle(name, []), name)
+  assert.equal(nextTitle(name, [name, name + ' 2']), name + ' 3')
+  assert.equal(nextTitle(name + ' 副本', [name]), name + ' 副本')
+  assert.equal(launchFlags({ devices: [], profile: 'auto', context: 0, gpu_mib: 0 }), '')
+  assert.equal(
+    launchFlags({ context: 131072, devices: [4, 5], gpu_mib: 33000, host_mib: 49152, threshold: '0' }),
+    '--context 128K\n--devices 4,5\n--gpu-memory 33000\n--host-memory 48G\n--threshold 0',
+  )
+  assert.equal(launchFlags({ devices: [0], generate_only: true, parallel: null }), '--devices 0\n--generate-only on')
+})
 
 test('agent tasks accept catalog IDs and text only', () => {
   const valid = (method, params) => request({ version: 1, request_id: 'agent-test', method, params })
@@ -160,8 +174,13 @@ test('local model, engine and chat controls share the v1 envelope', () => {
   assert.ok(valid('engine.start', { id, context: 4096 }))
   assert.ok(valid('preset.list', {}))
   assert.ok(valid('preset.list', { id }))
+  assert.ok(valid('launch.parse', { id, text: '--context 128K --devices 0,1' }))
+  assert.ok(!valid('launch.parse', { id, text: 'x'.repeat(4097) }))
+  assert.ok(!valid('launch.parse', { id, text: '', program: 'custom' }))
   const preset = { id, name: '16 GiB 混推', options: { context: 65536, gpu_mib: 16384, concurrency: 2 } }
   assert.ok(valid('preset.save', preset))
+  assert.ok(valid('preset.save', { ...preset, previous: 'A' }))
+  assert.ok(valid('preset.save', { ...preset, instance: 'live' }))
   assert.ok(valid('preset.save', { ...preset, replace: true }))
   assert.ok(valid('preset.delete', { id, name: preset.name }))
   assert.ok(!valid('preset.delete', preset))
