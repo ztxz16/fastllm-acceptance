@@ -51,6 +51,38 @@ test('agent tasks accept catalog IDs and text only', () => {
   }
 })
 
+test('video generation accepts bounded frames and private clip IDs only', () => {
+  const valid = (method, params) => request({ version: 1, request_id: 'video', method, params })
+  const id = 'deadbeef-0000-4000-8000-111111111111'
+  const job = { id: 'launch-local', prompt: 'lake', width: 832, height: 480, frames: 124, steps: 6 }
+  assert.ok(valid('workbench.generate', job))
+  assert.ok(valid('workbench.generate', { ...job, first: '/9j/2Q==', seed: 0, frames: 345 }))
+  for (const extra of [{ url: 'http://example.org' }, { prompt: '  ' }, { first: '/tmp/file' },
+    { width: 641 }, { frames: 120 }, { seed: -1 }, { steps: 101 }, { key: 'abc' }]) {
+    assert.ok(!valid('workbench.generate', { ...job, ...extra }))
+  }
+  const still = { id: job.id, prompt: job.prompt, width: 512, height: 512, steps: 6 }
+  const magi = { ...still, width: 1280, height: 720, seconds: 5, fps: 12.5 }
+  assert.ok(valid('workbench.generate', still))
+  assert.ok(valid('workbench.generate', magi))
+  assert.ok(!valid('workbench.generate', { ...magi, frames: 124 }))
+  assert.ok(!valid('workbench.generate', { ...magi, last: '/9j/2Q==' }))
+  assert.ok(!valid('workbench.generate', { ...magi, fps: 24 }))
+  const world = { id: job.id, cursor: id }
+  assert.ok(valid('workbench.move', { ...world, action: 'forward' }))
+  assert.ok(!valid('workbench.move', world))
+  assert.ok(!valid('workbench.move', { ...world, action: 'exit' }))
+  assert.ok(!valid('workbench.release', { ...world, action: 'forward' }))
+  assert.ok(valid('workbench.release', world))
+  assert.ok(valid('workbench.list', {}))
+  for (const method of ['workbench.read', 'workbench.cancel', 'workbench.remove']) {
+    const opts = method === 'workbench.read' ? { offset: 0 } : {}
+    assert.ok(valid(method, { id, ...opts }))
+    assert.ok(!valid(method, { id: '../file', ...opts }))
+  }
+  assert.ok(!valid('workbench.read', { id, offset: -1 }))
+})
+
 test('local model, engine and chat controls share the v1 envelope', () => {
   const valid = (method, params) => request({ version: 1, request_id: 'studio', method, params })
   const id = 'fastq4'

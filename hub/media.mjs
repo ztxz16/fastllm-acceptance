@@ -21,20 +21,21 @@ const plugin = (path) => import(pathToFileURL(join(root, 'fastplugin', path)))
 const { registry } = await plugin('tools/registry.mjs')
 const { session } = await plugin('runtime/session.mjs')
 const allow = [...new Set(manifests.flatMap((m) => m.capabilities))]
-const bindings = { 'image.generate': 'fastqwenimage', 'image.edit': 'fasth3image' }
+const bindings = { 'image.generate': 'fastqwenimage', 'image.edit': 'fasth3image',
+  'video.generate': 'fasth3', 'video.animate': 'fasth3' }
 
-test('Hub media entries match the four native manifests and FastPlugin grants', () => {
-  assert.equal(manifests.length, 4)
+test('Hub media entries match the five native manifests and FastPlugin grants', () => {
+  assert.equal(manifests.length, 5)
   assert.equal(registry(manifests, []).size, 0)
   assert.throws(() => registry(manifests, allow), /Choose a provider/)
   const routes = registry(manifests, allow, bindings)
   assert.deepEqual(Object.fromEntries(routes), {
     ...bindings,
-    'video.generate': 'fasth3',
-    'video.animate': 'fasth3',
     'world.create': 'fastnomas',
     'world.move': 'fastnomas',
   })
+  const alt = registry(manifests, allow, { ...bindings, 'video.generate': 'fastmagi2', 'video.animate': 'fastmagi2' })
+  assert.equal(alt.get('video.animate'), 'fastmagi2')
   const adapter = read(fromHub('src/studio/agents.json')).find((a) => a.id === 'fastagent')
   assert.ok(adapter.fastplugin.includes(adapter.versions[0][0]), 'recommended Studio must support media')
   assert.ok(!adapter.fastplugin.includes('0.1.1'), 'legacy Studio has no media adapter')
@@ -54,7 +55,7 @@ test('FastPlugin discovers only authorized tools on loopback without generating 
     const server = createServer((req, res) => {
       requests.push(req.method + ' ' + req.url)
       res.setHeader('Content-Type', 'application/json')
-      res.end(JSON.stringify(req.url === '/health' ? { status: 'ready' } : m))
+      res.end(JSON.stringify(req.url === '/health' ? { status: m.engine === 'fastmagi2' ? 'ok' : 'ready' } : m))
     }).listen(0, '127.0.0.1')
     t.after(() => {
       server.closeAllConnections()

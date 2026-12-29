@@ -15,7 +15,7 @@ node hub/run.mjs ui
 | `node hub/run.mjs ui` | `npm test` | Hub 开发依赖，检查请求、轮询、协议、仪表盘、配置分享、Agent、打包和 C++ 生产端 |
 | `node hub/run.mjs rust` | `npm run test:rust` | Rust stable 与本机编译器，运行内置单测及 core、studio、release 和协议路由集成测试 |
 | `node hub/run.mjs server` | `npm run test:server` | Hub 的 `npm run build:server` 产物和对应的 dist |
-| `node hub/run.mjs media` | `npm run test:media` | 读取 Hub 和四个引擎的实际清单，使用 FastPlugin 及回环模拟服务核对发现、路由和授权。需要 Node.js 22.16+ 和相邻的 fastplugin、fastagent、fastqwenimage、fasth3image、fasth3、fastnomas 仓库，或设置 `FASTLLM_MEDIA_ROOT` 指定这些目录的父目录。无需模型或 GPU |
+| `node hub/run.mjs media` | `npm run test:media` | 读取 Hub 和五个媒体引擎的实际清单，使用 FastPlugin 及回环模拟服务核对发现、路由和授权。需要 Node.js 22.16+ 和相邻的 fastplugin、fastagent、fastqwenimage、fasth3image、fasth3、fastnomas、fastmagi2 仓库，或设置 `FASTLLM_MEDIA_ROOT` 指定这些目录的父目录。无需模型或 GPU |
 | `node hub/run.mjs gateway` | `npm run test:gateway` | 在 Hub 运行 `cargo build --locked -p fastllm-gateway` |
 | `node hub/run.mjs updates` | `npm run test:updates` | 在 Hub 运行 `cargo build --locked -p fastllm-hub`，保留 release-tools |
 

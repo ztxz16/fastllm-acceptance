@@ -89,6 +89,25 @@ test(
       }
     const a = client('client-a')
     const b = client('client-b')
+    assert.deepEqual(await a('workbench.list'), { items: [], world: null })
+    const video = (method, params, path = 'api/workbench') =>
+      fetch(url + path, {
+        method: 'POST',
+        headers: { Origin: new URL(url).origin, 'Content-Type': 'application/json', 'X-FastLLM-Hub': '1' },
+        body: JSON.stringify({ version: 1, request_id: 'video', method, params }),
+      })
+    const invalid = await video('studio.state', {})
+    assert.equal(invalid.status, 400)
+    await invalid.text()
+    const pending = { id: 'missing', prompt: 'a lake', width: 832, height: 480, frames: 124, steps: 6,
+      first: '/9j/' + 'A'.repeat(70000) }
+    const rejected = await video('workbench.generate', pending)
+    assert.equal(rejected.status, 200)
+    assert.match((await rejected.json()).error, /启动对应的模型/)
+    const oversized = await video('workbench.generate', pending, 'api/v1')
+    assert.equal(oversized.status, 413)
+    await oversized.text()
+    assert.deepEqual(await b('workbench.list'), { items: [], world: null })
     const hello = await a('hello')
     assert.equal(hello.live_execution, false)
     assert.equal(hello.inference, true)
@@ -136,6 +155,7 @@ test(
     assert.deepEqual(agents.fastplugin.catalog.map((m) => m.engine).sort(), [
       'fasth3',
       'fasth3image',
+      'fastmagi2',
       'fastnomas',
       'fastqwenimage',
     ])
