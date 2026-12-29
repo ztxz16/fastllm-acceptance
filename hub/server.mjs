@@ -287,6 +287,7 @@ test(
   async (t) => {
     const model = 'external-example'
     const calls = []
+    const held = new Map()
     const engine = createServer(async (req, res) => {
       if (req.url === '/v1/capabilities') {
         return res.end(
@@ -296,7 +297,7 @@ test(
             model,
             context: 8192,
             instance: 'one',
-            max_concurrent_requests: 1,
+            max_concurrent_requests: 2,
             prefix_cache: true,
             protocols: ['chat/completions'],
             stream: true,
@@ -317,6 +318,11 @@ test(
         )
       }
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      const prompt = body.messages[0].content
+      if (prompt.startsWith('hold-')) {
+        res.write('data: ' + JSON.stringify({ choices: [{ delta: { reasoning_content: prompt } }] }) + '\n\n')
+        await new Promise((release) => held.set(prompt, release))
+      }
       for (const chunk of [
         { choices: [{ delta: { content: 'hello' } }] },
         { choices: [{ delta: {}, finish_reason: 'stop' }] },
@@ -388,6 +394,49 @@ test(
       }
     }
     assert.equal(calls.length, 6)
+    const send = (content) => call('chat.send', {
+      id: model, messages: [{ role: 'user', content }], temperature: 0, max_tokens: 16384,
+    })
+    const read = (job) => call('chat.read', job)
+    const a = await send('hold-A')
+    const b = await send('hold-B')
+    const c = await send('queued')
+    const d = await send('cancelled')
+    assert.ok((await read(c)).queued)
+    assert.equal((await call('chat.cancel', d)).finish, 'cancelled')
+    const stream = await fetch(url + 'api/chat/stream', {
+      method: 'POST',
+      headers: { Origin: new URL(url).origin, 'Content-Type': 'application/json', 'X-FastLLM-Hub': '1' },
+      body: JSON.stringify({ version: 1, request_id: 'watch', method: 'chat.read', params: a }),
+    })
+    assert.equal(stream.status, 200)
+    const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader()
+    let frames = ''
+    while (!frames.includes('hold-A')) {
+      const frame = await reader.read()
+      assert.ok(!frame.done, 'expected a live reasoning delta')
+      frames += frame.value
+    }
+    for (let i = 0; i < 100 && !held.has('hold-B'); i++) await new Promise((r) => setTimeout(r, 10))
+    assert.equal(held.size, 2)
+    assert.equal((await read(b)).done, false)
+    assert.ok(calls.at(-1).max_tokens < 8192 && calls.at(-1).max_tokens > 4096)
+    assert.equal((await call('chat.cancel', b)).finish, 'cancelled')
+    held.get('hold-B')()
+    for (let i = 0; i < 100 && !(await read(c)).done; i++) await new Promise((r) => setTimeout(r, 10))
+    assert.equal((await read(c)).text, 'hello')
+    assert.equal((await read(a)).done, false)
+    held.get('hold-A')()
+    for (;;) {
+      const frame = await reader.read()
+      if (frame.done) break
+      frames += frame.value
+    }
+    const events = frames.trim().split('\n').map((line) => JSON.parse(line))
+    assert.ok(events.some((v) => !v.done && v.reasoning === 'hold-A'))
+    assert.deepEqual(events.at(-1), await read(a))
+    assert.equal(events.at(-1).text, 'hello')
+    assert.equal(calls.length, 9)
     await call('engine.stop', { id: model })
     assert.ok(!(await call('studio.state')).models.some((m) => m.id === model))
     assert.ok(engine.listening)

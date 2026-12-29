@@ -232,6 +232,9 @@ test('local model, engine and chat controls share the v1 envelope', () => {
   assert.ok(!valid('engine.start', { id, context: 0 }))
   const turn = { id, messages: [{ role: 'user', content: '你好' }], temperature: 0, max_tokens: 32 }
   assert.ok(valid('chat.send', turn))
+  assert.ok(valid('chat.send', { ...turn, max_tokens: 16384 }))
+  assert.ok(valid('chat.send', { ...turn, max_tokens: 65536, top_k: 0 }))
+  assert.ok(!valid('chat.send', { ...turn, max_tokens: 65537 }))
   assert.ok(!valid('chat.send', { ...turn, messages: [] }))
   assert.ok(!valid('chat.send', { ...turn, temperature: 3 }))
 })
