@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { capabilities, snapshot as validSnapshot } from './v1-schema.mjs'
+import { nativePenalties } from '../src/features/penalties.mjs'
 
 const [base, engine] = process.argv.slice(2)
 assert.match(base ?? '', /^http:\/\/127\.0\.0\.1:\d+$/)
@@ -30,24 +31,10 @@ async function snapshot() {
   if (v.expert_cache.lookups != null) assert.ok(v.expert_cache.hits <= v.expert_cache.lookups)
   return v
 }
-const before = await snapshot()
-assert.equal(before.requests.active, 0)
-for (const key of ['frequency_penalty', 'presence_penalty']) {
-  const invalid = await fetch(base + '/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: caps.model,
-      messages: [{ role: 'user', content: 'Hello' }],
-      max_tokens: 1,
-      [key]: 0.5,
-    }),
-  })
-  assert.equal(invalid.status, 400, key)
-  await invalid.text()
-}
+const initial = await snapshot()
+assert.equal(initial.requests.active, 0)
 if (engine === 'fastmuse') {
-  if (before.requests.started === 0) assert.equal(before.batch.last_decode, null)
+  if (initial.requests.started === 0) assert.equal(initial.batch.last_decode, null)
   const r = await fetch(base + '/v1/chat/completions', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -60,7 +47,10 @@ if (engine === 'fastmuse') {
   assert.equal(r.status, 400, 'prompt and output exceed context')
   await r.text()
 }
-assert.deepEqual((await snapshot()).requests, before.requests)
+assert.deepEqual((await snapshot()).requests, initial.requests)
+const penalties = await nativePenalties(base, caps, async () => (await snapshot()).requests)
+const before = await snapshot()
+assert.equal(before.requests.succeeded - initial.requests.succeeded, penalties.accepted)
 const prompt =
   'This test exercises the reusable prefix. '.repeat(130) +
   'Please list the prime numbers from 2 to 1000 and explain each entry.'
@@ -181,4 +171,4 @@ assert.equal(final.requests.failed, after.requests.failed + 1)
 assert.equal(final.requests.succeeded, after.requests.succeeded)
 assert.deepEqual(final.tokens, after.tokens)
 assert.deepEqual(final.last, after.last)
-console.log(JSON.stringify({ peak, ...final }))
+console.log(JSON.stringify({ peak, penalties, ...final }))

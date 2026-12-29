@@ -67,6 +67,17 @@ function result(stdout) {
   return r
 }
 
+export function offlinePenalties(stdout, stderr) {
+  const errors = stderr.match(/^ERROR .+$/gm) ?? []
+  const keys = ['frequency_penalty', 'presence_penalty', 'repetition_penalty']
+  check(
+    errors.length === keys.length && keys.every((key, i) => errors[i].includes(key)),
+    'expected a rejection for each invalid JSONL penalty',
+  )
+  check(result(stdout).name === 'verification', 'expected only the valid JSONL request to generate')
+  return { rejected: errors.length, accepted: 1 }
+}
+
 // HY CLI --cuda-profile brackets a single request. In this exact batch=1,
 // context=2048 layout seal() captures DFly-3 first, then target rows 1..4.
 // Confirm that layout against independent token, round and proposal counts.

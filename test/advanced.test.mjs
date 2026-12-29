@@ -5,7 +5,7 @@ import { config } from '../src/config.mjs'
 import { select } from '../src/schedule.mjs'
 import { summarize } from '../src/features/matrix.mjs'
 import { html } from '../src/report.mjs'
-import { argumentsFor, scenarios, validateResults, checkAdvanced } from '../src/advanced/run.mjs'
+import { argumentsFor, scenarios, validateResults, checkAdvanced, offlineRequests } from '../src/advanced/run.mjs'
 import {
   fullReplay,
   loan,
@@ -15,6 +15,7 @@ import {
   switching,
   verification,
   tensorParallel,
+  offlinePenalties,
 } from '../src/advanced/evidence.mjs'
 
 const raw = () => JSON.parse(readFileSync(new URL('../release.example.json', import.meta.url)))
@@ -31,6 +32,22 @@ const model = {
 }
 const ids = Array.from({ length: 96 }, (_, i) => i)
 const result = (fields) => 'RESULT ' + JSON.stringify({ in: 51, out: 96, ids, text: 'story', ...fields })
+test('DSV41 rejects invalid JSONL before the one matching DSpark verification prompt', () => {
+  const auto = argumentsFor('fastdsv41', 'auto')
+  const fixed = argumentsFor('fastdsv41', 'fixed')
+  assert.ok(!auto.includes('--prompt') && !auto.includes('--suite'))
+  assert.ok(scenarios('fastdsv41')[0].required.includes('offlinePenalties'))
+  const rows = offlineRequests().trim().split('\n').map(JSON.parse)
+  assert.equal(rows.length, 4)
+  assert.equal(rows[0].frequency_penalty, 0.5)
+  assert.equal(rows.at(-1).prompt, fixed[fixed.indexOf('--prompt') + 1])
+  const valid = result({ name: 'verification' })
+  const errors = 'ERROR unsupported additive frequency_penalty\nERROR unsupported additive presence_penalty\nERROR invalid repetition_penalty\n'
+  assert.deepEqual(offlinePenalties(valid, errors), { accepted: 1, rejected: 3 })
+  assert.throws(() => offlinePenalties(valid, errors.replace('frequency_penalty', 'unknown option')))
+  assert.throws(() => offlinePenalties(valid + '\n' + valid, errors))
+  assert.throws(() => offlinePenalties(result({ name: 'other' }), errors))
+})
 const column = 93585408
 function paths(bins) {
   const n = bins.reduce((s, v) => s + v, 0)

@@ -225,6 +225,7 @@ export async function exerciseModel(cfg, work, entry, gpu, env, row, view, artif
           if (profile === 'auto') {
             checks.auto = { status: 'PASS', mode: evidence.plan.mode }
             checks.start = { status: 'PASS', loadMs: evidence.loadMs }
+            await record('penalties', api.checkPenalties)
             await record('chat', () => shortAnswer(api))
             await record('stream', () => multiTurn(api))
             await record('tools', () => toolRoundTrip(api, item.engine))

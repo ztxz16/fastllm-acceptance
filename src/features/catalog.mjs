@@ -57,6 +57,7 @@ export const core = [
   'identity',
   'auto',
   'start',
+  'penalties',
   'chat',
   'stream',
   'tools',

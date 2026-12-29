@@ -24,6 +24,26 @@ node hub/run.mjs ui
 - 服务和网关可分别用 `FASTLLM_HUB_SERVER`、`FASTLLM_GATEWAY` 指定已编译程序的绝对路径。网关默认使用本地模拟上游。设置 `FASTAGENT_TEST_BIN` 会额外启动指定的 FastAgent。
 - 单独核对多架构打包使用 `node --test hub/engine-images.mjs`。核对模型清单使用 `node hub/check-models.mjs`，该命令通过 curl 访问 ModelScope 并下载索引，不下载权重。
 
+## 采样惩罚回归
+
+以下三项无需 GPU 或模型权重。网关测试使用已编译的 FastLLM Gateway 和本地模拟上游，分别核对 Chat Completions、Responses、Messages 和 Completions 的参数转发及错误响应。
+
+```sh
+node --test hub/offline-penalties.mjs
+node hub/run.mjs rust
+node hub/run.mjs gateway
+```
+
+离线测试直接编译 FastDSV41 和 FastHY4Flash 的请求解析代码。需要 C++17 编译器和 RapidJSON，默认从相邻的 `fastdsv41` 和 `fasthy4flash` 读取源码。可用 `FASTLLM_ENGINE_ROOT` 指定仓库的共同父目录，用 `RAPIDJSON_INCLUDE` 指定包含 `rapidjson/` 的目录。
+
+对已启动、独占且空闲的原生服务，可单独运行 HTTP 快检。将端口和引擎 ID 换成实际值。
+
+```sh
+node hub/penalties.mjs http://127.0.0.1:8080 fastq4
+```
+
+快检要求错误请求返回 HTTP 400，且引擎启动生成的次数不变。有效请求各生成一个 token。五个文本引擎都检查空值及中性值，FastQ4 和 FastDSV41 另测显式的乘性重复惩罚。
+
 ## FastAgent 安装包验收
 
 在 Linux x86_64 上以普通用户运行，准备 Node.js 24、带 libx264 和 AAC 编码器的 FFmpeg，以及启用 Web 的 Hub。脚本使用临时目录和本地模拟的模型及媒体服务，无需 GPU 或模型权重。

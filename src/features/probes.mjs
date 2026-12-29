@@ -3,6 +3,7 @@ import { deflateSync, crc32 } from 'node:zlib'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { check, signal } from '../process.mjs'
 import { poll } from '../hub.mjs'
+import { penalties, penaltyBody } from './penalties.mjs'
 
 const user = (content) => ({ role: 'user', content })
 const prompt = (s) => [user(s)]
@@ -13,14 +14,16 @@ export async function client({ call, url }, item) {
   await call('api.configure', { enabled: true })
   const { key } = await call('api.key', {})
   check(nonempty(key), 'missing private API key')
-  async function request(route, body, cancel) {
-    const response = await fetch(url + 'v1/' + route, {
+  const send = (route, body, cancel) =>
+    fetch(url + 'v1/' + route, {
       method: body ? 'POST' : 'GET',
       headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.any([signal, AbortSignal.timeout(90000), ...(cancel ? [cancel] : [])]),
       redirect: 'error',
     })
+  async function request(route, body, cancel) {
+    const response = await send(route, body, cancel)
     if (!response.ok) {
       await response.body?.cancel()
       throw new Error(route + ' HTTP ' + response.status)
@@ -49,7 +52,26 @@ export async function client({ call, url }, item) {
     completed++
     return result
   }
-  return { get, chat, raw, call, completed: () => completed }
+  const checkPenalties = async () => {
+    // Hub samples the local engine asynchronously. Never compare the same cached sample twice.
+    const stats = async (after = 0) => {
+      const { native } = await poll(
+        () => get('metrics'),
+        (m) => m.native?.requests && m.native_at > after,
+        8000,
+        120,
+      )
+      return native.requests
+    }
+    const result = await penalties(
+      item.engine,
+      (fields) => send('chat/completions', penaltyBody(item.id, fields)),
+      stats,
+    )
+    completed += result.accepted
+    return result
+  }
+  return { get, chat, raw, call, checkPenalties, completed: () => completed }
 }
 
 export function parseStream(body) {

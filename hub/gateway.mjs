@@ -18,6 +18,7 @@ for (const image of [false, true])
   test('isolated protocol companion · ' + (image ? 'image' : 'chat'), { timeout: 15000 }, async (t) => {
     const id = { schema: 1, instance: 'example', model: 'example', engine: 'example' }
     const calls = []
+    let lastChat
     const peer = createServer(async (req, res) => {
       const send = (v) => res.end(JSON.stringify(v))
       if (req.url === '/health') return send({ status: 'ok' })
@@ -59,6 +60,11 @@ for (const image of [false, true])
       for await (const b of req) raw += b
       const body = JSON.parse(raw)
       if (image) return send({ data: [{ b64_json: 'AAA=' }] })
+      lastChat = body
+      if (body.frequency_penalty || body.presence_penalty) {
+        res.statusCode = 400
+        return send({ error: { message: 'unsupported additive penalty' } })
+      }
       const usage = { prompt_tokens: 4, completion_tokens: 1 }
       if (!body.stream)
         return send({ choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage })
@@ -118,7 +124,37 @@ for (const image of [false, true])
     const result = await run('check', new URL(base).port)
     assert.equal(result.checks.length, image ? 1 : 8)
     assert.equal(calls.length, image ? 2 : 10)
+    if (!image) {
+      for (const [route, input] of Object.entries({
+        'chat/completions': { messages: [{ role: 'user', content: 'hello' }] },
+        messages: { messages: [{ role: 'user', content: 'hello' }], max_tokens: 8 },
+        responses: { input: 'hello' },
+        completions: { prompt: 'hello' },
+      })) {
+        for (const fields of [
+          { frequency_penalty: 0.5 },
+          { frequency_penalty: 0, presence_penalty: -0.5, repetition_penalty: 1.2, stream: true },
+          { frequency_penalty: 0, presence_penalty: 0, repetition_penalty: 1.15 },
+        ]) {
+          lastChat = undefined
+          const response = await fetch(base + 'v1/' + route, {
+            method: 'POST',
+            headers: { authorization: 'Bearer ' + env.FASTLLM_GATEWAY_KEY, 'content-type': 'application/json' },
+            body: JSON.stringify({ model: id.model, ...input, ...fields }),
+          })
+          const result = await response.json()
+          const invalid = !!(fields.frequency_penalty || fields.presence_penalty)
+          assert.equal(response.status, invalid ? 400 : 200, route)
+          assert.equal(!!result.error, invalid, route)
+          assert.ok(lastChat, route)
+          for (const key of ['frequency_penalty', 'presence_penalty', 'repetition_penalty'])
+            assert.equal(lastChat[key], fields[key], route + ' ' + key)
+          assert.equal(lastChat.repeat_penalty, undefined)
+        }
+      }
+    }
     if (!image && process.env.FASTAGENT_TEST_BIN) {
+      const beforeAgent = calls.length
       const { mkdtempSync, rmSync } = await import('node:fs')
       const { tmpdir } = await import('node:os')
       const dir = mkdtempSync(resolve(tmpdir(), 'fh-agent-'))
@@ -165,7 +201,7 @@ for (const image of [false, true])
         agent.stdin.write(JSON.stringify({ code: 0, stdout }) + '\n')
       })
       assert.equal((await finish)[0], 0, log.slice(-800))
-      assert.ok(calls.length > 10)
+      assert.ok(calls.length > beforeAgent)
     }
     assert.ok(calls.every((url) => url === (image ? '/v1/images/generations' : '/v1/chat/completions')))
   })

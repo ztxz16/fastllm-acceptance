@@ -11,7 +11,9 @@ import { inventory, checkCatalog, checkCoverage, verifyWeights } from '../src/fe
 import { summarize } from '../src/features/matrix.mjs'
 import { prepareEngram } from '../src/features/engram.mjs'
 import { validatePlan } from '../src/features/run.mjs'
+import { penalties } from '../src/features/penalties.mjs'
 import {
+  client,
   parseStream,
   parseAnswer,
   toolRoundTrip,
@@ -25,6 +27,51 @@ import { adaptiveDraft } from '../src/paths.mjs'
 import { html } from '../src/report.mjs'
 
 const release = () => config(JSON.parse(readFileSync(new URL('../release.example.json', import.meta.url))))
+
+test('sampling probes detect accepted aliases, silent drops and rejected requests entering generation', async () => {
+  const idle = () => ({ active: 0, started: 0 })
+  const ok = () => Response.json({ choices: [{ message: {} }], usage: { completion_tokens: 1 } })
+  const bad = () => Response.json({ error: { message: 'invalid option' } }, { status: 400 })
+  for (const engine of ['fastq4', 'fastdsv41', 'fastnano', 'fastmuse', 'fasthy4flash']) {
+    const scaling = ['fastq4', 'fastdsv41'].includes(engine)
+    const post = ({ frequency_penalty: f, presence_penalty: p, repetition_penalty: r }) =>
+      (f ?? 0) === 0 && (p ?? 0) === 0 && ((r ?? 1) === 1 || (scaling && r === 1.2)) ? ok() : bad()
+    const evidence = await penalties(engine, post, idle)
+    assert.equal(evidence.scaling, scaling)
+    assert.equal(evidence.accepted, scaling ? 3 : 2)
+    assert.ok(evidence.rejected >= 13)
+    await assert.rejects(penalties(engine, (v) => (v.frequency_penalty === 0.5 ? ok() : post(v)), idle), /400/)
+    const broken = (v) => (v.repetition_penalty === 1.2 ? (scaling ? bad() : ok()) : post(v))
+    await assert.rejects(penalties(engine, broken, idle))
+  }
+  let started = 0
+  await assert.rejects(penalties('fastq4', bad, () => ({ active: 0, started: started++ })), /reached generation/)
+})
+
+test('Hub waits for fresh native counters after rejected requests', async (t) => {
+  const hub = { call: async () => ({ key: 'test' }), url: 'http://127.0.0.1/' }
+  const api = await client(hub, { id: 'test-model', engine: 'fastnano' })
+  let samples = 0
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.headers.authorization, 'Bearer test')
+    if (url === hub.url + 'v1/metrics') {
+      const fresh = ++samples === 3
+      return Response.json({
+        native_at: fresh ? Date.now() + 1 : 1,
+        native: { requests: { active: 0, started: fresh ? 1 : 0 } },
+      })
+    }
+    assert.equal(url, hub.url + 'v1/chat/completions')
+    const body = JSON.parse(options.body)
+    assert.equal(body.model, 'test-model')
+    assert.equal(body.max_tokens, 1)
+    return Response.json({ error: { message: 'invalid option' } }, { status: 400 })
+  })
+  await assert.rejects(api.checkPenalties(), /reached generation/)
+  assert.equal(samples, 3)
+  assert.equal(api.completed(), 0)
+})
+
 async function fixtures(t) {
   const dir = await mkdtemp(join(tmpdir(), 'feature-catalog-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

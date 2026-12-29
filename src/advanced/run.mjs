@@ -20,6 +20,7 @@ import {
   residency,
   validPairSample,
   tensorParallel,
+  offlinePenalties,
 } from './evidence.mjs'
 
 const story =
@@ -49,7 +50,7 @@ const q4 = ['--effort', 'off', '--context', '2048', '--chunk', '1024', '--temper
 export function scenarios(id, single = false) {
   const required = ['graph', 'draft']
   if (id === 'fastnano') required.push('loan')
-  if (id === 'fastdsv41') required.push('exchange')
+  if (id === 'fastdsv41') required.push('exchange', 'offlinePenalties')
   const cases = [{ name: 'verify', required }]
   if (!single) cases.push({ name: 'tp2', required: id === 'fasthy4flash' ? ['tp', 'exchange'] : ['tp'] })
   return cases
@@ -200,8 +201,7 @@ export function argumentsFor(id, profile, draft) {
         // Fill the exclusive region up to the engine's own staging reserve.
         // Auto keeps most slots replaceable without swapping their host copy.
         '2000',
-        '--prompt',
-        routing + story,
+        ...(profile === 'fixed' ? ['--prompt', routing + story] : []),
         '--max-tokens',
         length,
         '--path-stats',
@@ -272,8 +272,25 @@ async function monitor(pid, devices, done) {
   }
 }
 
-async function launch(exe, model, args, env, cards, clean) {
-  const proc = start(exe, [model, ...args], { env, clean, timeout: 600000, stderrLimit: 1024 * 1024 })
+// Reuse the normal DSpark verification load. Only the final JSONL record may generate.
+export function offlineRequests() {
+  const requests = [
+    { prompt: 'Hello', frequency_penalty: 0.5, max_tokens: 1 },
+    { prompt: 'Hello', presence_penalty: -0.5, max_tokens: 1 },
+    { prompt: 'Hello', repetition_penalty: 0, max_tokens: 1 },
+    {
+      name: 'verification',
+      prompt: routing + story,
+      frequency_penalty: 0,
+      presence_penalty: 0,
+      repetition_penalty: 1,
+    },
+  ]
+  return requests.map((v) => JSON.stringify(v)).join('\n') + '\n'
+}
+
+async function launch(exe, model, args, env, cards, clean, input) {
+  const proc = start(exe, [model, ...args], { env, clean, input, timeout: 600000, stderrLimit: 1024 * 1024 })
   const done = { finished: false }
   const exit = proc.wait().finally(() => {
     done.finished = true
@@ -310,10 +327,13 @@ export function validateResults(engine, profile, runs, data) {
     if (engine === 'fasthy4flash') record(checks, 'exchange', () => exchange(engine, stdout, stderr))
     return
   }
+  if (engine === 'fastdsv41')
+    record(checks, 'offlinePenalties', () => offlinePenalties(auto.stdout, auto.stderr))
   const a = verification(engine, auto.stdout, auto.stderr, false)
   data.auto = a.stats
   if (engine === 'fastnano') record(checks, 'loan', () => loan(a.stats))
-  if (engine === 'fastdsv41') record(checks, 'exchange', () => exchange(engine, auto.stdout, auto.stderr))
+  if (engine === 'fastdsv41')
+    record(checks, 'exchange', () => exchange(engine, auto.stdout, auto.stderr))
   const b = verification(engine, runs.fixed.stdout, runs.fixed.stderr, true)
   data.fixed = b.stats
   data.comparison = compareOutputs(a, b)
@@ -379,7 +399,8 @@ async function runCase(cfg, work, entry, catalog, card, row, artifact) {
       const record = { profile, args: embedded }
       data.runs.push(record)
       try {
-        outputs[profile] = await launch(exe, path, args, env, cards, !!artifact)
+        const input = id === 'fastdsv41' && profile === 'auto' ? offlineRequests() : undefined
+        outputs[profile] = await launch(exe, path, args, env, cards, !!artifact, input)
         Object.assign(record, outputs[profile].sample)
       } finally {
         record.ms = Date.now() - start

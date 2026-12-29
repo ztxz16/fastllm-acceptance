@@ -2,6 +2,8 @@ const labels = {
   identity: '权重核对',
   auto: '自动配置',
   start: '真实启动',
+  penalties: '采样惩罚',
+  offlinePenalties: '离线惩罚',
   chat: '短答',
   stream: '流式多轮',
   tools: '工具闭环',
@@ -29,6 +31,7 @@ export function capabilities(m) {
   const support = {}
   for (const key of Object.keys(labels)) {
     let state = known && m.required.includes(key) ? 'supported' : 'unknown'
+    if (known && key === 'offlinePenalties' && m.engine === 'fastdsv41') state = 'native_only'
     if (known && ['tp', 'pp', 'hybrid', 'tier', 'draft', 'long'].includes(key)) state = 'conditional'
     if (known && ['fastq4', 'fastdsv41', 'fasthy4flash'].includes(m.engine) && key === 'exchange')
       state = 'conditional'

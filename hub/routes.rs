@@ -2,6 +2,46 @@ use fastllm_protocol::{to_chat, Projection};
 use serde_json::json;
 
 #[test]
+fn penalty_fields_are_independent() {
+    for (route, input) in [
+        ("responses", json!({"input":"hello"})),
+        ("completions", json!({"prompt":"hello"})),
+        (
+            "messages",
+            json!({"messages":[{"role":"user","content":"hello"}],"max_tokens":4}),
+        ),
+    ] {
+        let keys = [
+            "frequency_penalty",
+            "presence_penalty",
+            "repetition_penalty",
+        ];
+        for fields in [
+            json!({}),
+            json!({"frequency_penalty":0.5}),
+            json!({"frequency_penalty":0,"presence_penalty":0,"repetition_penalty":1}),
+            json!({"frequency_penalty":-0.5,"presence_penalty":0.2,"repetition_penalty":1.2}),
+            json!({"frequency_penalty":null,"presence_penalty":null,"repetition_penalty":null}),
+        ] {
+            let mut request = input.clone();
+            request
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            let chat = to_chat(route, &request).unwrap();
+            for key in keys {
+                assert_eq!(
+                    chat.get(key),
+                    fields.get(key).filter(|v| !v.is_null()),
+                    "{route} {key}"
+                );
+            }
+            assert!(chat.get("repeat_penalty").is_none());
+        }
+    }
+}
+
+#[test]
 fn roundtrip_tools_and_turns() {
     let input = json!({"max_tokens":128,"system":[{"type":"text","text":"system"}],"tools":[{"name":"Read","input_schema":{"type":"object"}}],"messages":[
         {"role":"user","content":"hello"},
