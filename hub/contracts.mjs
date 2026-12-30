@@ -23,6 +23,22 @@ test('launch entries use the model name and preserve manual resource and samplin
   assert.equal(launchFlags({ devices: [0], generate_only: true, parallel: null }), '--devices 0\n--generate-only on')
 })
 
+test('manual flags share only Launch v1 settings across local model locations', () => {
+  const opts = { context: 131072, resident: 16384, threshold: '0', speculative: 'mtp' }
+  const expected = '--context 128K\n--resident 16K\n--threshold 0\n--speculative mtp'
+  for (const path of ['/data/models/q4', 'D:\\Models\\Qwen 4']) {
+    assert.equal(launchFlags({ ...opts, path, id: 'local-42', port: 1234, api_key: 'secret', engine: path }), expected)
+    assert.equal(launchFlags({ path, generate_only: true, vae_precision: 'fp16' }), '--generate-only on\n--vae-precision fp16')
+  }
+  const { launchOptions, mediaEntry } = json('spec/request.v1.schema.json').definitions
+  for (const rules of [launchOptions.properties, mediaEntry.properties.options.properties]) {
+    for (const [key, rule] of Object.entries(rules)) {
+      const samples = rule.enum?.filter((s) => s && s !== 'auto') ?? [key === 'devices' ? [0] : 1]
+      for (const sample of samples) assert.ok(launchFlags({ [key]: sample }), key)
+    }
+  }
+})
+
 test('agent tasks accept catalog IDs and text only', () => {
   const valid = (method, params) => request({ version: 1, request_id: 'agent-test', method, params })
   const adapters = json('src/studio/agents.json')
