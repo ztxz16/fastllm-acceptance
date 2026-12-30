@@ -3,9 +3,19 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import Ajv from 'ajv'
 import { fromHub } from './checkout.mjs'
-const { assess, models, parseShare, shareCode, shareBase, planChanges, withNodeEstimate } = await import(
-  fromHub('ui/share.ts')
-)
+const {
+  assess,
+  compareEngine,
+  compareVersions,
+  differences,
+  shareCandidates,
+  models,
+  parseShare,
+  shareCode,
+  shareBase,
+  planChanges,
+  withNodeEstimate,
+} = await import(fromHub('ui/share.ts'))
 
 const read = (file) => JSON.parse(readFileSync(fromHub(file), 'utf8'))
 const valid = new Ajv().compile(read('spec/request.v1.schema.json'))
@@ -190,4 +200,131 @@ test('capacity is per GPU and preliminary checks include missing drafts and loca
   assert.deepEqual(assess(shared, { gpus: [node.gpus[0], node.gpus[0]], host_mib: 4096, dflash: true }), [])
   const p = { ...shared.options, prefix_cache: true, mode: 'hybrid', parallel: 'single' }
   assert.deepEqual(planChanges(shared, p, 1, shared.options), ['显卡数量', '全显存 / 混推'])
+})
+
+test('share codes cover the Hub text catalog, activation options, managed drafts and source commits', () => {
+  const engine = {
+    qwen4: 'fastq4',
+    hy_v4_flash: 'fasthy4flash',
+    nemo_nano: 'fastnano',
+    deepseek_v41: 'fastdsv41',
+    muse_glimmer: 'fastmuse',
+  }
+  const all = [...catalog, ...read('src/studio/bundles.json')].filter(
+    (m) =>
+      engine[m.family] &&
+      !m.module &&
+      !m.download_only &&
+      !m.id.startsWith('muse-30b-') &&
+      !['fastmuse', 'muse-1.5-dflash2'].includes(m.id),
+  )
+  assert.ok(all.length >= 48)
+  const build = { version: '0.1.2', source: 'b'.repeat(40) }
+  for (const m of all) {
+    const kind = engine[m.family]
+    const muse = kind === 'fastmuse'
+    const vision = m.id === 'fasthy4flash'
+    const dfly = kind === 'fasthy4flash' && !vision
+    const code = shareCode(
+      { ...m, engine: kind, managed: true },
+      {
+        context: 131072,
+        concurrency: 1,
+        prefix_cache: !vision,
+        options: { draft_tokens: 0, vision: vision ? 'on' : 'off' },
+        build: { engine: build, draft_revision: muse ? 'e'.repeat(40) : null },
+        plan: {
+          speculative: muse ? 'dflash2' : dfly ? 'dfly' : 'off',
+          draft_tokens: muse ? 7 : dfly ? 4 : 0,
+          chunk: 4096,
+          mode: 'gpu',
+          parallel: 'single',
+          kv: 'fp16',
+          memory: 'strict',
+          precision: muse && m.quant.startsWith('GGUF') ? 'a8' : 'auto',
+          estimate_mib: { peak: 30000, host: 8192 },
+        },
+      },
+    )
+    assert.ok(code, m.id)
+    const s = parseShare(code)
+    assert.equal(s.id, m.id)
+    assert.equal(s.options.engine, kind)
+    assert.equal(s.options.vision, vision ? 'on' : 'off')
+    assert.equal(s.draftRevision, muse ? 'e'.repeat(40) : null)
+    const { options, mode, draft, peak, host } = s
+    const shared = { options, mode, draft, peak, host, revision: s.revision }
+    if (s.draftRevision) shared.draft_revision = s.draftRevision
+    assert.ok(
+      valid({
+        version: 1,
+        request_id: 'preview',
+        method: 'setup.begin',
+        params: { id: s.id, ticket: 'preview', shared },
+      }),
+      m.id + JSON.stringify(valid.errors?.slice(-3)),
+    )
+    assert.equal(compareEngine(s, build).state, 'same')
+    assert.equal(compareEngine(s, { ...build, version: '0.2.0' }).state, 'different')
+    assert.equal(compareEngine(s, { ...build, source: 'c'.repeat(40) }).state, 'different')
+    assert.equal(compareEngine(s, null).state, 'unknown')
+  }
+})
+
+test('local suggestions never relax memory caps or change model and activation precision', () => {
+  const s = parseShare(
+    sample(
+      'fastq4',
+      {
+        speculative: 'dflash2',
+        draft_tokens: 7,
+        parallel: 'tp',
+        precision: 'w4a8',
+      },
+      { gpu_mib: 32768, host_mib: 16384, offload: 'deny' },
+    ),
+  )
+  const trials = shareCandidates(s, true)
+  assert.equal(trials.length, 2)
+  for (const { original, options, single } of trials) {
+    assert.ok(!original)
+    for (const k of ['engine', 'gpu_mib', 'host_mib', 'offload', 'precision'])
+      assert.equal(options[k], s.options[k])
+    assert.equal(options.speculative, 'off')
+    assert.ok(
+      valid({ version: 1, request_id: 'plan', method: 'engine.plan', params: { id: s.id, options, single } }),
+    )
+  }
+  const p = {
+    ...s.options,
+    draft_tokens: 0,
+    speculative: 'off',
+    context: 4096,
+    prefix_cache: true,
+    mode: 'gpu',
+    parallel: 'single',
+  }
+  const changes = differences(s, p, 1, trials[1].options)
+  assert.ok(changes.some(([k, a, b]) => k === '上下文' && a === '8192' && b === '4096'))
+  assert.ok(changes.some(([k, a, b]) => k === '显卡数量' && a === '2 张' && b === '1 张'))
+  assert.ok(changes.some(([k, a, b]) => k === '推测解码' && a === 'dflash2' && b === '关闭'))
+})
+
+test('upgrade hints compare release versions and never order source commit IDs', () => {
+  const build = { version: '0.10.0', source: 'a'.repeat(40) }
+  const s = { ...parseShare(sample('fastq4')), engineBuild: build }
+  const compare = (version) => compareEngine(s, { ...build, version })
+  assert.equal(compare('0.9.9').order, 1)
+  assert.equal(compare('0.10.0-rc.5').order, 1)
+  assert.equal(compare('1.0.0').order, -1)
+  assert.equal(compareEngine(s, { ...build, source: 'b'.repeat(40) }).order, 0)
+  assert.equal(compareEngine(s, { version: '0.9.0' }).order, 1)
+  assert.equal(compareEngine(s, { version: build.version }).state, 'unknown')
+  assert.equal(compareEngine(parseShare(sample('fastq4')), build).order, undefined)
+  assert.equal(compareVersions('0.10.0-rc.10', '0.10.0-rc.2'), 1)
+  assert.equal(compareVersions('0.10.0-alpha.1', '0.10.0-alpha'), 1)
+  assert.equal(compareVersions('0.10.0-1', '0.10.0-beta'), -1)
+  for (const bad of ['0.10', '0.10.0-01', '0.10.0-rc..1', '00.10.0', 'invalid']) {
+    assert.equal(compare(bad).state, 'unknown')
+  }
 })
