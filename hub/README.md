@@ -50,8 +50,8 @@ node hub/penalties.mjs http://127.0.0.1:8080 fastq4
 
 ```sh
 node hub/fastagent-package.mjs /path/to/fastllm-hub ../fastplugin/cli.mjs \
-  ../fastagent/release-out/v0.1.2/fastagent-0.1.2-linux-x86_64.tar.gz \
-  ../fastagent/release-out/v0.1.1/fastagent-0.1.1-linux-x86_64.tar.gz
+  ../fastagent/release-out/v0.1.3/fastagent-0.1.3-linux-x86_64.tar.gz \
+  ../fastagent/release-out/v0.1.2/fastagent-0.1.2-linux-x86_64.tar.gz
 ```
 
 通过 Hub 安装原包并启动 Studio，检查 FastPlugin 工具授权、只读隔离、PNG 和 MP4 附件以及世界会话的生命周期。最后一个参数可省略，提供旧包时还检查升级和回退。

@@ -263,6 +263,7 @@ try {
   const state = () => rpc('agent.state')
   const adapter = (s) => s.agents.find((a) => a.id === 'fastagent')
   const select = (file) => rpc('agent.select', { agent: 'fastagent', version: version(file) })
+  const previousStatus = previous && version(previous) === '0.1.1' ? 'upgrade' : 'configured'
   assert.equal(adapter(await state()).versions[0].version, version(current))
   for (const file of [previous, current].filter(Boolean)) {
     const job = await rpc('agent.install', { agent: 'fastagent', version: version(file) })
@@ -275,7 +276,7 @@ try {
   }
   if (previous) {
     assert.equal(adapter(await state()).current, version(previous))
-    assert.equal((await state()).fastplugin.status, 'upgrade')
+    assert.equal((await state()).fastplugin.status, previousStatus)
   }
   assert.equal((await select(current)).fastplugin.status, 'configured')
   const opened = await rpc('agent.web.open', { agent: 'fastagent', version: version(current), model })
@@ -327,7 +328,7 @@ try {
   await until(async () => !(await state()).web?.busy)
   await rpc('agent.web.close', { id: opened.id })
   if (previous) {
-    assert.equal((await select(previous)).fastplugin.status, 'upgrade')
+    assert.equal((await select(previous)).fastplugin.status, previousStatus)
     assert.equal((await select(current)).fastplugin.status, 'configured')
   }
   console.log(
