@@ -20,6 +20,27 @@ const {
 const read = (file) => JSON.parse(readFileSync(fromHub(file), 'utf8'))
 const valid = new Ajv().compile(read('spec/request.v1.schema.json'))
 const catalog = read('src/studio/models.json')
+const bundles = read('src/studio/bundles.json')
+const drafts = [
+  ...read('src/studio/drafts.json'),
+  ...bundles.filter((m) => m.module || m.id === 'muse-1.5-dflash2'),
+]
+const engine = {
+  qwen4: 'fastq4',
+  hy_v4_flash: 'fasthy4flash',
+  nemo_nano: 'fastnano',
+  deepseek_v41: 'fastdsv41',
+  muse_glimmer: 'fastmuse',
+}
+const published = [...catalog, ...bundles].filter(
+  (m) =>
+    engine[m.family] &&
+    !m.module &&
+    !m.download_only &&
+    !m.id.startsWith('muse-30b-') &&
+    !['fastmuse', 'fastq4-bf16', 'muse-1.5-dflash2'].includes(m.id) &&
+    ![m.id, m.repo, m.file].some((v) => /(^|[/_.-])ninfer([/_.-]|$)/i.test(v)),
+)
 function sample(id, plan = {}, options = {}) {
   const m = { ...catalog.find((m) => m.id === id), engine: models[id][2], managed: true }
   const e = {
@@ -70,13 +91,26 @@ test('bundled community configurations map to Hub models and portable setup requ
   const entries = aggregate(readCatalog(read('vendor/fastllm-bench/catalog.json'), false))
   assert.ok(entries.length > 0)
   for (const e of entries) {
-    const model = catalog.find((m) => m.id === e.s.id)
+    const model = published.find((m) => m.id === e.s.id)
+    assert.ok(model, 'Not a published launchable model: ' + e.s.id)
     assert.equal(model.quant, e.quant)
+    assert.equal(engine[model.family], e.s.options.engine)
+    assert.equal(e.s.revision, model.revision, 'Stale model revision: ' + model.id)
     assert.notEqual(e.origin, 'local')
     const s = withNodeEstimate(e.s, { level: 'gpu', full_gpu_mib: 65536, host_mib: 4096 })
     const { options, mode, draft, peak, host } = s
     const shared = { options, mode, draft, peak, host }
-    if (s.revision) shared.revision = s.revision
+    shared.revision = s.revision
+    if (options.speculative === 'dflash2' || s.draftRevision) {
+      const module = drafts.find(
+        (d) => d.revision === s.draftRevision && d.family === model.family &&
+          (!model.id.startsWith('muse-1.5-') || d.id.startsWith('muse-1.5-')),
+      )
+      assert.ok(module, 'Missing or outdated draft: ' + model.id)
+      if (['muse-1.5-int4', 'muse-1.5-nvfp4'].includes(model.id))
+        assert.equal(module.id, model.id + '-assistant')
+      shared.draft_revision = s.draftRevision
+    }
     const params = { id: s.id, ticket: 'preview', shared }
     assert.ok(
       valid({ version: 1, request_id: 'preview', method: 'setup.begin', params }),
@@ -203,24 +237,9 @@ test('capacity is per GPU and preliminary checks include missing drafts and loca
 })
 
 test('share codes cover the Hub text catalog, activation options, managed drafts and source commits', () => {
-  const engine = {
-    qwen4: 'fastq4',
-    hy_v4_flash: 'fasthy4flash',
-    nemo_nano: 'fastnano',
-    deepseek_v41: 'fastdsv41',
-    muse_glimmer: 'fastmuse',
-  }
-  const all = [...catalog, ...read('src/studio/bundles.json')].filter(
-    (m) =>
-      engine[m.family] &&
-      !m.module &&
-      !m.download_only &&
-      !m.id.startsWith('muse-30b-') &&
-      !['fastmuse', 'muse-1.5-dflash2'].includes(m.id),
-  )
-  assert.ok(all.length >= 48)
+  assert.ok(published.length >= 48)
   const build = { version: '0.1.2', source: 'b'.repeat(40) }
-  for (const m of all) {
+  for (const m of published) {
     const kind = engine[m.family]
     const muse = kind === 'fastmuse'
     const vision = m.id === 'fasthy4flash'
